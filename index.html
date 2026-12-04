@@ -1565,6 +1565,12 @@ document.addEventListener('focusout',function(e){var t=e.target;if(!t.classList|
  putLbl(k,v);
  [].forEach.call(document.querySelectorAll('.lbled[data-k="'+k+'"]'),function(x){if(x.textContent!==v)x.textContent=v});
 });
+/* save while typing: on a phone, tapping blank space does not blur the field, so waiting for the blur could lose the last edit */
+document.addEventListener('input',function(e){var t=e.target;if(!t.classList||!t.classList.contains('lbled'))return;
+ var k=t.getAttribute('data-k'),v=String(t.textContent||'').replace(/\s+/g,' ').trim().slice(0,40);
+ putLbl(k,v);var shown=v||LBLDEF[k];
+ [].forEach.call(document.querySelectorAll('.lbled[data-k="'+k+'"]'),function(x){if(x!==t&&x.textContent!==shown)x.textContent=shown});
+});
 document.addEventListener('paste',function(e){var t=e.target;if(!t.classList||!t.classList.contains('lbled'))return;
  e.preventDefault();var tx=((e.clipboardData||window.clipboardData).getData('text')||'').replace(/\s+/g,' ');document.execCommand('insertText',false,tx)});
 document.addEventListener('focusin',function(e){var t=e.target;if(t.matches&&t.matches('td[contenteditable]')&&!t.closest('#sum')&&cellTxt(t)===''){t.innerHTML=''}});
