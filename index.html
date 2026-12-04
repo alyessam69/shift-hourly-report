@@ -910,7 +910,7 @@ body.soapbg .ctl{color:var(--mut)}
 </head>
 <body>
 <header>
-<div class="hrow"><h1>Shift Hourly Report <span id="sv" style="font-size:12px;font-weight:400;color:var(--mut);margin-left:6px"></span></h1><button id="install" class="ib" type="button" hidden>Install app</button><button id="syncBtn" class="ib" type="button">Sync</button><span id="syncSt" class="syncst" hidden></span><button id="openOutlookBtn" class="obtn" type="button" hidden>&#128231; open outlook &amp; Copy date</button><span id="olHour" style="font-size:12px;font-weight:600;color:var(--mut);white-space:nowrap"></span></div>
+<div class="hrow"><h1>Shift Hourly Report <span id="sv" style="font-size:12px;font-weight:400;color:var(--mut);margin-left:6px"></span><span id="bld" style="font-size:10px;font-weight:600;color:var(--mut);border:1px solid var(--line);border-radius:5px;padding:1px 5px;margin-left:6px;white-space:nowrap"></span></h1><button id="saveAll" class="ib" type="button">Save all</button><button id="install" class="ib" type="button" hidden>Install app</button><button id="syncBtn" class="ib" type="button">Sync</button><span id="syncSt" class="syncst" hidden></span><button id="openOutlookBtn" class="obtn" type="button" hidden>&#128231; open outlook &amp; Copy date</button><span id="olHour" style="font-size:12px;font-weight:600;color:var(--mut);white-space:nowrap"></span></div><div id="saveRes" hidden style="margin-top:6px;padding:7px 10px;border-radius:8px;font-size:13px;font-weight:600;border:1px solid var(--line)"></div>
 <div class="tabs" id="tabs"></div>
 </header>
 <main id="main"></main>
@@ -2532,7 +2532,68 @@ document.addEventListener('click',function(e){
  var b=(e.target&&e.target.closest)?e.target.closest('#openOutlookBtn'):null;
  if(b){e.preventDefault();copyVisibleCardAndOpenOutlook()}
 });
-if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').then(function(reg){reg.addEventListener('updatefound',function(){var sw=reg.installing;if(!sw)return;sw.addEventListener('statechange',function(){if(sw.state==='installed'&&navigator.serviceWorker.controller){sw.postMessage('skip-waiting');navigator.serviceWorker.addEventListener('controllerchange',function(){location.reload()})}})})}).catch(function(){})})}
+/* ===== build badge, safe update, Save all ===== */
+var BUILD='19';
+function showBuild(sw){var e=document.getElementById('bld');if(e)e.textContent='b'+BUILD+(window.ShrBridge?' APK':' web')+(sw?' \u00b7 '+sw:'')}
+function normLbl(t){return String(t||'').replace(/\s+/g,' ').trim().slice(0,40)}
+function isEditing(){var a=document.activeElement;return !!(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))}
+/* write every pending edit to the device: labels (focused or not) and the hour cards */
+function flushEdits(){
+ var act=document.activeElement;
+ ['r','p'].forEach(function(k){
+  var src=(act&&act.classList&&act.classList.contains('lbled')&&act.getAttribute('data-k')===k)?act:document.querySelector('.lbled[data-k="'+k+'"]');
+  if(src)putLbl(k,normLbl(src.textContent));
+ });
+ if(document.querySelectorAll('.card .blk').length)saveAll();
+}
+function saveShow(cls,msg){
+ var e=document.getElementById('saveRes');if(!e)return;
+ e.hidden=false;e.textContent=msg;
+ e.style.background=cls==='ok'?'#e3f4e5':(cls==='warn'?'#fff3d6':'#fde3e3');
+ e.style.color='#1c2230';e.style.borderColor=cls==='ok'?'#2e7d32':(cls==='warn'?'#b7791f':'#b00020');
+}
+function hhmm(){var d=new Date();return (d.getHours()<10?'0':'')+d.getHours()+':'+(d.getMinutes()<10?'0':'')+d.getMinutes()}
+async function saveAllNow(){
+ var btn=document.getElementById('saveAll');if(btn)btn.disabled=true;
+ try{
+  try{
+   flushEdits();
+   /* read it back from the device, do not just trust the write */
+   var raw=null;try{raw=localStorage.getItem(XK)}catch(e){}
+   if(raw===null)throw new Error('\u0627\u0644\u062a\u062e\u0632\u064a\u0646 \u0645\u0634 \u0634\u063a\u0627\u0644 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632');
+   var st=(JSON.parse(raw)||{})._lbl||{};
+   ['r','p'].forEach(function(k){var src=document.querySelector('.lbled[data-k="'+k+'"]');if(src&&(st[k]===undefined?'':st[k])!==normLbl(src.textContent))throw new Error('\u0627\u0633\u0645 '+(k==='r'?'Reactor':'Plodder')+' \u0645\u0634 \u0627\u062a\u062d\u0641\u0638')});
+  }catch(e){saveShow('err','\u0645\u0627\u0627\u062a\u062d\u0641\u0638\u0634 \u274c '+(e&&e.message||e));return}
+  var cfg=null;try{cfg=syncCfg()}catch(e){}
+  if(!cfg){saveShow('warn','\u0627\u062a\u062d\u0641\u0638 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632 \u0628\u0633 (\u0627\u0644\u0640Sync \u0645\u0642\u0641\u0648\u0644) '+hhmm());return}
+  saveShow('warn','\u0627\u062a\u062d\u0641\u0638 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632.. \u0628\u0639\u0645\u0644 Sync');
+  try{clearTimeout(syncTimer);SYNC.state='busy';syncStatus();await syncPush();saveShow('ok','\u0627\u062a\u062d\u0641\u0638 \u0648\u0627\u062a\u0639\u0645\u0644 Sync '+hhmm()+' \u2705')}
+  catch(e){syncErr(e);saveShow('err','\u0627\u062a\u062d\u0641\u0638 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632 \u0628\u0633\u060c \u0627\u0644\u0640Sync \u0641\u0634\u0644: '+String(e&&e.message||e))}
+ }finally{if(btn)btn.disabled=false}
+}
+document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('#saveAll');if(b)saveAllNow()});
+function safeReload(){
+ try{var t=+sessionStorage.getItem('shr_rl')||0;if(Date.now()-t<20000)return;sessionStorage.setItem('shr_rl',String(Date.now()))}catch(e){}
+ try{flushEdits()}catch(e){}
+ var go=function(){location.reload()};
+ if(isEditing()){document.addEventListener('focusout',function once(){document.removeEventListener('focusout',once);setTimeout(function(){try{flushEdits()}catch(e){}go()},400)})}
+ else go();
+}
+window.addEventListener('load',function(){
+ showBuild('');
+ if(!('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)))return;
+ navigator.serviceWorker.addEventListener('message',function(e){if(e.data&&e.data.v)showBuild(String(e.data.v).replace('shift-report-',''))});
+ function askVer(){try{if(navigator.serviceWorker.controller)navigator.serviceWorker.controller.postMessage('version')}catch(e){}}
+ askVer();
+ var hadCtl=!!navigator.serviceWorker.controller;
+ navigator.serviceWorker.addEventListener('controllerchange',function(){askVer();if(hadCtl)safeReload();hadCtl=true});
+ navigator.serviceWorker.register('sw.js').then(function(reg){
+  reg.addEventListener('updatefound',function(){var sw=reg.installing;if(!sw)return;sw.addEventListener('statechange',function(){if(sw.state==='installed'&&navigator.serviceWorker.controller)sw.postMessage('skip-waiting')})});
+  document.addEventListener('visibilitychange',function(){if(!document.hidden){try{reg.update()}catch(e){}}});
+  setInterval(function(){if(!document.hidden){try{reg.update()}catch(e){}}},600000);
+  navigator.serviceWorker.ready.then(askVer);
+ }).catch(function(){});
+});
 </script>
 <script>
 /* Add-to-home-screen install button */
