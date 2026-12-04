@@ -1467,16 +1467,20 @@ var SP3={cols:[80,80,100,88],tf:18,th:32,hf:20,hh:32,vf:17,vh:43};
 var LBLDEF={r:'Reactor',p:'Plodder'};
 function lbl(k){try{var o=(loadX()._lbl)||{};var v=String(o[k]===undefined?'':o[k]).replace(/\s+/g,' ').trim();return v||LBLDEF[k]}catch(e){return LBLDEF[k]}}
 function lblSpan(k){return '<span class="lbled" data-k="'+k+'" contenteditable="true" spellcheck="false" title="Tap to rename this table (applies to every hour and shift)">'+esc(lbl(k))+'</span>'}
-function putLbl(k,v){try{var X=loadX();X._lbl=X._lbl||{};if(String(X._lbl[k]===undefined?'':X._lbl[k])===String(v))return;X._lbl[k]=v;X._lblTs=Date.now();sset(XK,JSON.stringify(X))}catch(e){}}
-/* labels travel with Sync: {ts,r,p}. Only non-empty, non-default names are sent or applied, so a pull can never reset a name */
-function lblOut(){try{var X=loadX(),o=X._lbl||{},r={ts:+X._lblTs||0};['r','p'].forEach(function(k){var v=String(o[k]===undefined?'':o[k]).replace(/\s+/g,' ').trim();if(v&&v!==LBLDEF[k])r[k]=v});return r}catch(e){return {ts:0}}}
-function lblIn(rem){
+function lblDisp(k,v){var t=String(v===undefined||v===null?'':v).replace(/\s+/g,' ').trim().slice(0,40);return t||LBLDEF[k]}
+/* last typed wins, per name: every name has its own edit time; a name typed on this device is never replaced by an older cloud name */
+function putLbl(k,v){try{var X=loadX();X._lbl=X._lbl||{};if(lblDisp(k,X._lbl[k])===lblDisp(k,v))return;X._lbl[k]=v;X._lblT=X._lblT||{};var n=Date.now();X._lblT[k]=n;X._lblTs=n;sset(XK,JSON.stringify(X))}catch(e){}}
+function lblNorm(l){l=l||{};var o={};['r','p'].forEach(function(k){var v=String(l[k]===undefined?'':l[k]).replace(/\s+/g,' ').trim().slice(0,40);var t=l[k+'t']!==undefined?(+l[k+'t']||0):((v&&v!==LBLDEF[k])?(+l.ts||0):0);o[k]=v;o[k+'t']=t});return o}
+function lblOut(){try{var X=loadX(),o=X._lbl||{},T=X._lblT||{},r={};['r','p'].forEach(function(k){var v=String(o[k]===undefined?'':o[k]).replace(/\s+/g,' ').trim();var t=+T[k]||((v&&v!==LBLDEF[k])?(+X._lblTs||0):0);r[k]=v;r[k+'t']=t});r.ts=Math.max(r.rt,r.pt);return r}catch(e){return {ts:0}}}
+function lblMerge(rem){
  if(!rem||typeof rem!=='object')return false;
- var X=loadX(),lt=+X._lblTs||0,rt=+rem.ts||0;if(!(rt>lt))return false;
- var o=X._lbl||{},ch=false;
- ['r','p'].forEach(function(k){var v=String(rem[k]===undefined?'':rem[k]).replace(/\s+/g,' ').trim().slice(0,40);if(v&&v!==LBLDEF[k]&&v!==o[k]){o[k]=v;ch=true}});
+ var X=loadX(),o=X._lbl||{},T=X._lblT||{},R=lblNorm(rem),ch=false;
+ ['r','p'].forEach(function(k){
+  var lv=String(o[k]===undefined?'':o[k]).trim(),lt=+T[k]||((lv&&lv!==LBLDEF[k])?(+X._lblTs||0):0);
+  if(R[k+'t']>lt){o[k]=(R[k]===LBLDEF[k])?'':R[k];T[k]=R[k+'t'];ch=true}
+ });
  if(!ch)return false;
- X._lbl=o;X._lblTs=rt;
+ X._lbl=o;X._lblT=T;X._lblTs=Math.max(+X._lblTs||0,R.rt,R.pt);
  var was=SYNC.applying;SYNC.applying=true;try{sset(XK,JSON.stringify(X))}finally{SYNC.applying=was}
  ['r','p'].forEach(function(k){var sh=lbl(k);[].forEach.call(document.querySelectorAll('.lbled[data-k="'+k+'"]'),function(x){if(x!==document.activeElement&&x.textContent!==sh)x.textContent=sh})});
  return true;
@@ -1509,15 +1513,25 @@ function load(){
   return all;
  }catch(e){return {}}
 }
+function canon(o){if(o===null||typeof o!=='object')return JSON.stringify(o);if(Array.isArray(o))return '['+o.map(canon).join(',')+']';return '{'+Object.keys(o).sort().map(function(k){return JSON.stringify(k)+':'+canon(o[k])}).join(',')+'}'}
+function recSigS(r){return canon({ck:!!r.ck,t3:r.t3||'',t3m:r.t3m||'',v:r.v||[],tm:r.tm?1:0,ps:r.ps===0?0:1})}
+function domRec(c){var ck=c.querySelector('.ck');if(!ck)return null;var v=[];[].forEach.call(c.querySelectorAll('.blk td[contenteditable]'),function(x){v.push(cellTxt(x))});return {ck:ck.checked,t3:c._t3||'',t3m:c._t3man||'',v:v,tm:c._tm?1:0,ps:(c._ps===false)?0:1}}
+/* every card remembers what it showed when it was drawn; only a card the user really changed is written (with its own edit time) */
+function markCards(){try{autoTfmCards()}catch(e){}[].forEach.call(document.querySelectorAll('.card'),function(c){var r=domRec(c);if(r)c._sig=recSigS(r)})}
 function saveAll(){
  try{
-  autoTfmCards();var all=load();var o={};
+  autoTfmCards();var all=load();var prev=all[CUR]||{};var o={},now=Date.now();
+  Object.keys(prev).forEach(function(h){o[h]=prev[h]});
   [].forEach.call(document.querySelectorAll('.card'),function(c){
-   var ck=c.querySelector('.ck');if(!ck)return;
-   var v=[];[].forEach.call(c.querySelectorAll('.blk td[contenteditable]'),function(x){v.push(cellTxt(x))});
-   o[c._h]={ck:ck.checked,t3:c._t3||'',t3m:c._t3man||'',v:v,tm:c._tm?1:0,ps:(c._ps===false)?0:1};
+   var rec=domRec(c);if(!rec)return;
+   var sig=recSigS(rec),pr=prev[c._h];
+   if(c._sig===undefined)c._sig=pr?recSigS(pr):sig;
+   if(sig!==c._sig){rec.mt=now;o[c._h]=rec;c._sig=sig}
+   else if(!pr){o[c._h]=rec}
   });
-  all[CUR]=o;sset(KEY,JSON.stringify(all));
+  all[CUR]=o;
+  if(canon(o)!==canon(prev))sset(KEY,JSON.stringify(all));
+  else{try{localStorage.getItem(KEY);LOK=true}catch(e){}}
   setStatus();
  }catch(e){setStatus()}
  renderSummary();
@@ -1566,10 +1580,11 @@ function build(key){
  var armed=false;
  cl.onclick=function(){
   if(!armed){armed=true;cl.textContent='Tap again to confirm clear';setTimeout(function(){armed=false;cl.textContent='Clear all values in this shift'},3000);return}
-  try{var all=load();delete all[CUR];sset(KEY,JSON.stringify(all));var XX=loadX();delete XX[CUR];sset(XK,JSON.stringify(XX))}catch(e){}
+  try{var all=load();delete all[CUR];sset(KEY,JSON.stringify(all));var XX=loadX();var cn=Date.now();XX[CUR]={_clr:cn,_mt:cn};sset(XK,JSON.stringify(XX))}catch(e){}
   build(CUR);toast('Shift cleared');
  };
  m.appendChild(cl);
+ markCards();
  window.scrollTo(0,0);
 }
 document.addEventListener('focusout',function(e){var t=e.target;if(!t.classList||!t.classList.contains('lbled'))return;
@@ -2027,7 +2042,8 @@ function loadX(){
  }catch(e){return {}}
 }
 function xs(){return loadX()[CUR]||{}}
-function putX(fn){try{var X=loadX(),o=X[CUR]||{};fn(o);cleanShiftX(o);X[CUR]=o;sset(XK,JSON.stringify(X))}catch(e){}}
+function canonNoMt(o){var c={};Object.keys(o||{}).forEach(function(k){if(k!=='_mt')c[k]=o[k]});return canon(c)}
+function putX(fn){try{var X=loadX(),o=X[CUR]||{};var b=canonNoMt(o);fn(o);cleanShiftX(o);if(canonNoMt(o)!==b)o._mt=Date.now();X[CUR]=o;sset(XK,JSON.stringify(X))}catch(e){}}
 function todayISO(){var d=new Date();return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2)}
 function dmY(iso){var p=(iso||todayISO()).split('-');return p[2]+'/'+p[1]+'/'+p[0]}
 function isoFromDMY(s){var m=/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(s||'').trim());if(!m)return todayISO();var d=+m[1],mo=+m[2],y=+m[3];if(mo<1||mo>12||d<1||d>31)return todayISO();var dt=new Date(y,mo-1,d);if(dt.getFullYear()!==y||dt.getMonth()!==mo-1||dt.getDate()!==d)return todayISO();return y+'-'+('0'+mo).slice(-2)+'-'+('0'+d).slice(-2)}
@@ -2546,17 +2562,14 @@ document.addEventListener('click',function(e){
  if(b){e.preventDefault();copyVisibleCardAndOpenOutlook()}
 });
 /* ===== build badge, safe update, Save all ===== */
-var BUILD='20';
+var BUILD='21';
 function showBuild(sw){var e=document.getElementById('bld');if(e)e.textContent='b'+BUILD+(window.ShrBridge?' APK':' web')+(sw?' \u00b7 '+sw:'')}
 function normLbl(t){return String(t||'').replace(/\s+/g,' ').trim().slice(0,40)}
 function isEditing(){var a=document.activeElement;return !!(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))}
 /* write every pending edit to the device: labels (focused or not) and the hour cards */
 function flushEdits(){
  var act=document.activeElement;
- ['r','p'].forEach(function(k){
-  var src=(act&&act.classList&&act.classList.contains('lbled')&&act.getAttribute('data-k')===k)?act:document.querySelector('.lbled[data-k="'+k+'"]');
-  if(src)putLbl(k,normLbl(src.textContent));
- });
+ if(act&&act.classList&&act.classList.contains('lbled'))putLbl(act.getAttribute('data-k'),normLbl(act.textContent));
  if(document.querySelectorAll('.card .blk').length)saveAll();
 }
 function saveShow(cls,msg){
@@ -2574,15 +2587,17 @@ async function saveAllNow(){
   try{
    flushEdits();
    /* read it back from the device, do not just trust the write */
-   var raw=null;try{raw=localStorage.getItem(XK)}catch(e){}
+   var raw=null;try{var pv=String(Date.now());localStorage.setItem('shr_probe',pv);if(localStorage.getItem('shr_probe')!==pv)throw 1;localStorage.removeItem('shr_probe');raw=localStorage.getItem(XK)||'{}'}catch(e){raw=null}
    if(raw===null)throw new Error('\u0627\u0644\u062a\u062e\u0632\u064a\u0646 \u0645\u0634 \u0634\u063a\u0627\u0644 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632');
    var st=(JSON.parse(raw)||{})._lbl||{};
-   ['r','p'].forEach(function(k){var src=document.querySelector('.lbled[data-k="'+k+'"]');if(src&&(st[k]===undefined?'':st[k])!==normLbl(src.textContent))throw new Error('\u0627\u0633\u0645 '+(k==='r'?'Reactor':'Plodder')+' \u0645\u0634 \u0627\u062a\u062d\u0641\u0638')});
+   ['r','p'].forEach(function(k){var src=document.querySelector('.lbled[data-k="'+k+'"]');if(src&&document.activeElement===src&&lblDisp(k,st[k])!==lblDisp(k,src.textContent))throw new Error('\u0627\u0633\u0645 '+(k==='r'?'Reactor':'Plodder')+' \u0645\u0634 \u0627\u062a\u062d\u0641\u0638')});
   }catch(e){saveShow('err','\u0645\u0627\u0627\u062a\u062d\u0641\u0638\u0634 \u274c '+(e&&e.message||e));return}
   var cfg=null;try{cfg=syncCfg()}catch(e){}
   if(!cfg){saveShow('warn','\u0627\u062a\u062d\u0641\u0638 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632 \u0628\u0633 (\u0627\u0644\u0640Sync \u0645\u0642\u0641\u0648\u0644) '+hhmm()+lblNote(false));return}
   saveShow('warn','\u0627\u062a\u062d\u0641\u0638 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632.. \u0628\u0639\u0645\u0644 Sync');
-  try{clearTimeout(syncTimer);SYNC.state='busy';syncStatus();await syncPush();saveShow('ok','\u0627\u062a\u062d\u0641\u0638 \u0648\u0627\u062a\u0639\u0645\u0644 Sync '+hhmm()+' \u2705'+lblNote(true))}
+  try{clearTimeout(syncTimer);SYNC.state='busy';syncStatus();var rs=await syncRequest();var ex=(rs&&rs.pulled)?(' | \u0633\u062d\u0628\u062a '+rs.pulled+' \u0633\u0627\u0639\u0629 \u0623\u062d\u062f\u062b \u0645\u0646 \u0627\u0644\u0633\u062d\u0627\u0628\u0629'):'';
+   if(rs&&rs.pushed)saveShow('ok','\u0627\u062a\u062d\u0641\u0638 \u0648\u0627\u062a\u0639\u0645\u0644 Sync '+hhmm()+' \u2705'+lblNote(true)+ex);
+   else saveShow('ok','\u0627\u062a\u062d\u0641\u0638 \u0648\u0627\u0644\u0633\u062d\u0627\u0628\u0629 \u0645\u062a\u0637\u0627\u0628\u0642\u0629 \u0645\u0641\u064a\u0634 \u062c\u062f\u064a\u062f '+hhmm()+' \u2705'+lblNote(false)+ex)}
   catch(e){syncErr(e);saveShow('err','\u0627\u062a\u062d\u0641\u0638 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632 \u0628\u0633\u060c \u0627\u0644\u0640Sync \u0641\u0634\u0644: '+String(e&&e.message||e)+lblNote(false))}
  }finally{if(btn)btn.disabled=false}
 }
@@ -2698,16 +2713,17 @@ async function syncKey(saltB64){
  var km=await crypto.subtle.importKey('raw',new TextEncoder().encode(SYNC.pin),'PBKDF2',false,['deriveKey']);
  return crypto.subtle.deriveKey({name:'PBKDF2',salt:unb64(saltB64),iterations:120000,hash:'SHA-256'},km,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
 }
+/* ===== v21 sync: per-hour merge, pull-and-merge before every push, nothing-new = no push ===== */
 function syncPayload(){
  var v1=load(),x1=loadX(),shifts={};
  ['A','B','C'].forEach(function(k){shifts[k]={d:v1[k]||{},x:x1[k]||{},ts:SYNC.ts[k]||0}});
  return {v:1,ts:Date.now(),shifts:shifts,lbl:lblOut()};
 }
-function syncApply(k,rem){
- var v1=load(),x1=loadX();
- v1[k]=rem.d||{};x1[k]=rem.x||{};
- SYNC.applying=true;
- try{sset(KEY,JSON.stringify(v1));sset(XK,JSON.stringify(x1));}finally{SYNC.applying=false;}
+function syncContentKey(pl){
+ var o={};
+ ['A','B','C'].forEach(function(k){var s=(pl&&pl.shifts&&pl.shifts[k])||{};o[k]={d:s.d||{},x:s.x||{}}});
+ var L=lblNorm(pl&&pl.lbl);o.lbl={r:L.r,rt:L.rt,p:L.p,pt:L.pt};
+ return canon(o);
 }
 function syncStatus(msg){
  var el=document.getElementById('syncSt');if(!el)return;
@@ -2718,61 +2734,123 @@ function syncStatus(msg){
   :(SYNC.state==='err'?'Sync error':(SYNC.state==='busy'?'Syncing...':'Sync off'));
  el.title=msg||'';
 }
-async function syncPush(){
- var cfg=syncCfg();if(!cfg)return;
- if(SYNC.pin&&syncCryptoOk()){
-  var chk=await fetch(cfg.url,{headers:cfg.headers});
-  if(chk.ok){
-   var cb=await chk.json();
-   if(cb&&cb.enc==='aesgcm'){
-    var k2=await syncKey(cb.salt);
-    await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(cb.iv)},k2,unb64(cb.ct));
-   }
+/* merge one shift: every hour keeps the version with the later edit time (mt); a tie between two old copies without mt falls back to the old shift timestamp */
+function mergeShiftLocal(k,R,remTs){
+ var v1=load(),x1=loadX();
+ var Ld=v1[k]||{},Lx=x1[k]||{},Rd=(R&&R.d)||{},Rx=(R&&R.x)||{};
+ var preferRemote=(+remTs||0)>(SYNC.ts[k]||0);
+ var clr=Math.max(+Lx._clr||0,+Rx._clr||0);
+ var out={},hours=0,hs={};
+ Object.keys(Ld).forEach(function(h){hs[h]=1});Object.keys(Rd).forEach(function(h){hs[h]=1});
+ Object.keys(hs).forEach(function(h){
+  var l=Ld[h],r=Rd[h],pick;
+  if(l&&!r)pick=l;else if(r&&!l)pick=r;
+  else{
+   var ml=+l.mt||0,mr=+r.mt||0;
+   if(mr>ml)pick=r;else if(ml>mr)pick=l;
+   else if(recSigS(l)===recSigS(r))pick=l;
+   else pick=preferRemote?r:l;
   }
- }
- var pl=syncPayload(),body=pl,headers=Object.assign({},cfg.headers);
- if(SYNC.pin&&syncCryptoOk()){
-  if(!SYNC.salt){SYNC.salt=b64(crypto.getRandomValues(new Uint8Array(16)));syncPersist();}
-  var key=await syncKey(SYNC.salt),iv=crypto.getRandomValues(new Uint8Array(12));
-  var ct=await crypto.subtle.encrypt({name:'AES-GCM',iv:iv},key,new TextEncoder().encode(JSON.stringify(pl)));
-  body={v:1,enc:'aesgcm',salt:SYNC.salt,iv:b64(iv),ct:b64(new Uint8Array(ct))};
- }
- headers['Content-Type']='application/json';
- var r=await fetch(cfg.url,{method:'PUT',headers:headers,body:JSON.stringify(body)});
- if(!r.ok)throw new Error('HTTP '+r.status);
- SYNC.last=Date.now();SYNC.state='ok';syncStatus();
+  if(clr&&(+pick.mt||0)<=clr){if(l)hours++;return}
+  out[h]=pick;
+  if(!l||canon(l)!==canon(pick))hours++;
+ });
+ var xl=+Lx._mt||0,xr=+Rx._mt||0,px;
+ if(xr>xl)px=Rx;else if(xl>xr)px=Lx;else if(canon(Lx)===canon(Rx))px=Lx;else px=preferRemote?Rx:Lx;
+ px=JSON.parse(JSON.stringify(px||{}));if(clr)px._clr=clr;
+ var xch=canon(px)!==canon(Lx);
+ if(!hours&&!xch)return 0;
+ v1[k]=out;x1[k]=px;
+ var was=SYNC.applying;SYNC.applying=true;
+ try{sset(KEY,JSON.stringify(v1));sset(XK,JSON.stringify(x1))}finally{SYNC.applying=was}
+ return Math.max(hours,1);
 }
-async function syncPull(){
- var cfg=syncCfg();if(!cfg)return;
+function mergeAll(pl){
+ var res={hours:0,shifts:[],lbl:false};
+ ['A','B','C'].forEach(function(k){
+  var rem=pl&&pl.shifts&&pl.shifts[k];if(!rem)return;
+  var n=mergeShiftLocal(k,rem,rem.ts);
+  if(n){res.hours+=n;res.shifts.push(k)}
+  if((+rem.ts||0)>(SYNC.ts[k]||0))SYNC.ts[k]=+rem.ts||0;
+ });
+ try{res.lbl=lblMerge(pl&&pl.lbl)}catch(e){}
+ syncPersist();
+ return res;
+}
+function syncRebuildUI(){
+ try{
+  if(isEditing()){SYNC.pendingUI=true;return}
+  SYNC.pendingUI=false;
+  var y=window.scrollY;
+  if(typeof build==='function')build(CUR);
+  if(typeof renderSummary==='function')renderSummary();
+  window.scrollTo(0,y);
+ }catch(e){}
+}
+document.addEventListener('focusout',function(){
+ if(SYNC.pendingUI)setTimeout(function(){if(SYNC.pendingUI&&!isEditing())syncRebuildUI()},400);
+ if(SYNC.dirty&&syncCfg()){clearTimeout(syncTimer);syncTimer=setTimeout(function(){syncRequest().catch(syncErr)},150)}
+},true);
+async function syncFetch(cfg){
  var r=await fetch(cfg.url,{headers:cfg.headers});
- if(r.status===404){SYNC.state='ok';syncStatus();return;}
+ if(r.status===404)return null;
  if(!r.ok)throw new Error('HTTP '+r.status);
- var body=await r.json(),pl=body;
- if(body&&body.enc==='aesgcm'){
+ var body=await r.json();if(!body)return null;
+ var pl=body;
+ if(body.enc==='aesgcm'){
   if(!SYNC.pin)throw new Error('PIN needed');
   var key=await syncKey(body.salt);
   var pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(body.iv)},key,unb64(body.ct));
   pl=JSON.parse(new TextDecoder().decode(pt));
  }
- if(!pl||!pl.shifts)return;
- var changed=false;
- Object.keys(pl.shifts).forEach(function(k){
-  var rem=pl.shifts[k];if(!rem)return;
-  var local=SYNC.ts[k]||0;
-  if(!local||(rem.ts||0)>local){syncApply(k,rem);SYNC.ts[k]=rem.ts||0;changed=true;}
- });
- if(changed){syncPersist();if(typeof build==='function')build(CUR);if(typeof renderSummary==='function')renderSummary();}
- var lc=false;try{lc=lblIn(pl.lbl)}catch(e){}
- SYNC.last=Date.now();SYNC.state='ok';syncStatus();
- /* this device has names the cloud does not have yet: send them (never wipe, only add) */
- try{var lo=lblOut(),rl=pl.lbl||{};if(!lc&&((lo.r&&lo.r!==rl.r)||(lo.p&&lo.p!==rl.p))&&(+lo.ts||0)>=(+rl.ts||0)&&!SYNC.applying){clearTimeout(syncTimer);syncTimer=setTimeout(function(){syncPush().catch(syncErr)},800)}}catch(e){}
+ return pl;
 }
+/* one sync cycle: read the cloud, merge it into this device, then send only if the merged result differs from the cloud */
+async function syncCycle(){
+ var cfg=syncCfg();if(!cfg)return {off:true};
+ var res={pulled:0,pushed:false,same:false,lbl:false};
+ SYNC.dirty=false;
+ var pl=await syncFetch(cfg);
+ if(pl&&pl.shifts){
+  var m=mergeAll(pl);res.pulled=m.hours;res.lbl=m.lbl;
+  if(m.hours||m.lbl)syncRebuildUI();
+ }
+ var mine=syncPayload();
+ var rk=(pl&&pl.shifts)?syncContentKey(pl):null;
+ if(rk!==null&&syncContentKey(mine)===rk){res.same=true;SYNC.last=Date.now();SYNC.state='ok';syncStatus();return res}
+ ['A','B','C'].forEach(function(k){
+  var rs=pl&&pl.shifts&&pl.shifts[k];
+  var same=rs&&canon({d:rs.d||{},x:rs.x||{}})===canon({d:mine.shifts[k].d,x:mine.shifts[k].x});
+  mine.shifts[k].ts=same?(+rs.ts||0):Date.now();SYNC.ts[k]=mine.shifts[k].ts;
+ });
+ syncPersist();
+ var body=mine,headers=Object.assign({},cfg.headers);
+ if(SYNC.pin&&syncCryptoOk()){
+  if(!SYNC.salt){SYNC.salt=b64(crypto.getRandomValues(new Uint8Array(16)));syncPersist();}
+  var key=await syncKey(SYNC.salt),iv=crypto.getRandomValues(new Uint8Array(12));
+  var ct=await crypto.subtle.encrypt({name:'AES-GCM',iv:iv},key,new TextEncoder().encode(JSON.stringify(mine)));
+  body={v:1,enc:'aesgcm',salt:SYNC.salt,iv:b64(iv),ct:b64(new Uint8Array(ct))};
+ }
+ headers['Content-Type']='application/json';
+ var r=await fetch(cfg.url,{method:'PUT',headers:headers,body:JSON.stringify(body),keepalive:true});
+ if(!r.ok)throw new Error('HTTP '+r.status);
+ res.pushed=true;SYNC.last=Date.now();SYNC.state='ok';syncStatus();
+ return res;
+}
+var SQ={p:null,again:false};
+function syncRequest(){
+ if(SQ.p){SQ.again=true;return SQ.p}
+ SQ.p=(async function(){var res;try{do{SQ.again=false;res=await syncCycle()}while(SQ.again)}finally{SQ.p=null}return res})();
+ return SQ.p;
+}
+function syncPush(){return syncRequest()}
+function syncPull(){return syncRequest()}
 function syncErr(e){SYNC.state='err';syncStatus(String(e&&e.message||e));}
 var syncTimer=null;
 function syncTouch(k){
  if(SYNC.applying)return;
- SYNC.ts[k]=Date.now();syncPersist();
- clearTimeout(syncTimer);syncTimer=setTimeout(function(){SYNC.state='busy';syncStatus();syncPush().catch(syncErr)},1200);
+ SYNC.ts[k]=Date.now();SYNC.dirty=true;syncPersist();
+ clearTimeout(syncTimer);syncTimer=setTimeout(function(){SYNC.state='busy';syncStatus();syncRequest().catch(syncErr)},1000);
  SYNC.state='busy';syncStatus();
 }
 /* hook the app's own save so every change is pushed */
@@ -2785,7 +2863,11 @@ function syncTouch(k){
   return r;
  };
 })();
-async function syncNow(){SYNC.state='busy';syncStatus();try{await syncPull();await syncPush();}catch(e){syncErr(e)}}
+function syncFlushNow(){if(SYNC.dirty&&syncCfg()){clearTimeout(syncTimer);syncRequest().catch(syncErr)}}
+document.addEventListener('visibilitychange',function(){if(document.hidden)syncFlushNow()});
+window.addEventListener('pagehide',syncFlushNow);
+document.addEventListener('click',function(e){var t=e.target;if(t&&t.closest&&t.closest('.tabs button'))setTimeout(syncFlushNow,50)},true);
+async function syncNow(){SYNC.state='busy';syncStatus();try{await syncRequest()}catch(e){syncErr(e)}}
 /* ---------------- sync panel ---------------- */
 function syncPanel(){
  if(document.getElementById('syncPanel'))return;
