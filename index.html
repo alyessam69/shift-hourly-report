@@ -86,7 +86,8 @@ td.ex{background-image:linear-gradient(rgba(45,79,112,.10),rgba(45,79,112,.10))}
 td.ex:focus{outline:3px solid #3b82f6;outline-offset:-3px}
 .sj{flex:.7!important;background:transparent!important}
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:20px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;z-index:20}
-#toast.s{opacity:1} .t3ed{border-bottom:1px dashed rgba(255,255,255,.55);outline:none;cursor:text;padding:0 3px;border-radius:2px;min-width:36px;display:inline-block} .t3ed:hover{background:rgba(255,255,255,.16)} .t3ed:focus{background:rgba(255,255,255,.22);border-bottom-style:solid}
+#toast.s{opacity:1} .t3ed{border-bottom:1px dashed rgba(255,255,255,.55);outline:none;cursor:text;padding:0 3px;border-radius:2px;min-width:36px;display:inline-block} .lbled{border-bottom:1px dashed rgba(0,0,0,.45);outline:none;cursor:text;padding:0 3px;border-radius:2px;min-width:30px;display:inline-block} .lbled:hover{background:rgba(255,255,255,.35)} .lbled:focus{background:rgba(255,255,255,.55)}
+.t3ed:hover{background:rgba(255,255,255,.16)} .t3ed:focus{background:rgba(255,255,255,.22);border-bottom-style:solid}
 
 main.wide{max-width:1400px}
 /* the Soap QC tab shows the calculator page, which is light-only -> force the
@@ -1462,13 +1463,18 @@ function tbl(title,bg,sp,heads,vals){
 var SP1={cols:[118,88,74],tf:16,th:27,hf:15,hh:28,vf:24,vh:44};
 var SP2={cols:[118,88,74,80,118],tf:18,th:34,hf:19,hh:62,vf:19,vh:35,wrap:1};
 var SP3={cols:[80,80,100,88],tf:18,th:32,hf:20,hh:32,vf:17,vh:43};
-function t1(){return tbl('Reactor','#BFA340',SP1,['Mois%','FFA%','FA%'],['','N/A',''])}
-function t2(){return tbl('Plodder','#A6A6A6',SP2,['Moisture %','FFA%','FA%','Y+5R','Capacity'],['','N/A','','',''])}
+/* editable table names (Reactor / Plodder): one label for every hour and every shift, kept with the synced settings */
+var LBLDEF={r:'Reactor',p:'Plodder'};
+function lbl(k){try{var o=(loadX()._lbl)||{};var v=String(o[k]===undefined?'':o[k]).replace(/\s+/g,' ').trim();return v||LBLDEF[k]}catch(e){return LBLDEF[k]}}
+function lblSpan(k){return '<span class="lbled" data-k="'+k+'" contenteditable="true" spellcheck="false" title="Tap to rename this table (applies to every hour and shift)">'+esc(lbl(k))+'</span>'}
+function putLbl(k,v){try{var X=loadX();X._lbl=X._lbl||{};X._lbl[k]=v;sset(XK,JSON.stringify(X))}catch(e){}}
+function t1(){return tbl(lblSpan('r'),'#BFA340',SP1,['Mois%','FFA%','FA%'],['','N/A',''])}
+function t2(){return tbl(lblSpan('p'),'#A6A6A6',SP2,['Moisture %','FFA%','FA%','Y+5R','Capacity'],['','N/A','','',''])}
 var COLDEF='0.2 R / 1.1Y';
 function shf(){var o=xs().sh||{};function i(f,l,ph,dv){var v=(o[f]!==undefined&&o[f]!==null&&o[f]!=='')?o[f]:(dv||'');return '<label>'+l+'<br><input data-f="'+f+'" inputmode="decimal" placeholder="'+ph+'" value="'+esc(v)+'"></label>'}
  return '<div class="shf nocopy">Shift analyses \u2013 type once, used for both samples (not copied)<div class="row">'+i('iv','IV','42.2')+i('ti','Titre','45.5')+i('col','Color',COLDEF,COLDEF)+'</div></div>'}
 function t3c(card,time){return shf()+t3(time)}
-function t3(time){return tbl('Plodder (<span class="t3ed" contenteditable="true" spellcheck="false" title="Tap to change the hour of this Plodder analysis">'+time+'</span>)','#9DC3E6',SP3,['CL %','Gly%','EDTA%','TFM'],['','','',''])}
+function t3(time){return tbl(lblSpan('p')+' (<span class="t3ed" contenteditable="true" spellcheck="false" title="Tap to change the hour of this Plodder analysis">'+time+'</span>)','#9DC3E6',SP3,['CL %','Gly%','EDTA%','TFM'],['','','',''])}
 function cellTxt(x){return x.textContent.replace(/\u00a0/g,'').trim()}
 function load(){
  try{
@@ -1553,13 +1559,21 @@ function build(key){
  m.appendChild(cl);
  window.scrollTo(0,0);
 }
+document.addEventListener('focusout',function(e){var t=e.target;if(!t.classList||!t.classList.contains('lbled'))return;
+ var k=t.getAttribute('data-k'),v=String(t.textContent||'').replace(/\s+/g,' ').trim().slice(0,40);
+ if(!v)v=LBLDEF[k];
+ putLbl(k,v);
+ [].forEach.call(document.querySelectorAll('.lbled[data-k="'+k+'"]'),function(x){if(x.textContent!==v)x.textContent=v});
+});
+document.addEventListener('paste',function(e){var t=e.target;if(!t.classList||!t.classList.contains('lbled'))return;
+ e.preventDefault();var tx=((e.clipboardData||window.clipboardData).getData('text')||'').replace(/\s+/g,' ');document.execCommand('insertText',false,tx)});
 document.addEventListener('focusin',function(e){var t=e.target;if(t.matches&&t.matches('td[contenteditable]')&&!t.closest('#sum')&&cellTxt(t)===''){t.innerHTML=''}});
 document.addEventListener('focusout',function(e){var t=e.target;if(t.matches&&t.matches('td[contenteditable]')&&!t.closest('#sum')&&cellTxt(t)===''){t.innerHTML='&nbsp;'}});
 document.addEventListener('input',function(e){var t=e.target;
  if(t.matches&&t.matches('.shf input')){var f=t.getAttribute('data-f');[].forEach.call(document.querySelectorAll('.shf input[data-f="'+f+'"]'),function(x){if(x!==t)x.value=t.value});putX(function(o){o.sh=o.sh||{};o.sh[f]=t.value;var pk=f==='iv'?'N':(f==='ti'?'O':(f==='col'?'P':''));if(pk&&o.ex){Object.keys(o.ex).forEach(function(h){if(o.ex[h]&&o.ex[h].p)delete o.ex[h].p[pk]})}if(f==='col'&&o.sw){Object.keys(o.sw).forEach(function(b){if(o.sw[b]){delete o.sw[b].G;delete o.sw[b].H}})}});renderSummary();return}if(t.matches&&t.matches('td[contenteditable]')){
  if(t.closest('#sum')){t.removeAttribute('data-auto');saveExtras()}
  else{var c=t.closest('.card');if(c){var cs=c.querySelectorAll('.blk td[contenteditable]');if(cs.length>=12&&cs[11]===t)c._tm=cellTxt(t)!==''}saveAll()}}});
-document.addEventListener('keydown',function(e){var t=e.target;if(e.key==='Enter'&&t.matches&&t.matches('.t3ed')){e.preventDefault();t.blur();return}if(e.key==='Enter'&&t.matches&&t.matches('td[contenteditable]')){e.preventDefault();t.blur()}});
+document.addEventListener('keydown',function(e){var t=e.target;if(e.key==='Enter'&&t.matches&&t.matches('.lbled')){e.preventDefault();t.blur();return}if(e.key==='Enter'&&t.matches&&t.matches('.t3ed')){e.preventDefault();t.blur();return}if(e.key==='Enter'&&t.matches&&t.matches('td[contenteditable]')){e.preventDefault();t.blur()}});
  document.addEventListener('focusout',function(e){var s=e.target;if(!s.classList||!s.classList.contains('t3ed'))return;
   var c=s.closest('.card');if(!c)return;
   var raw=String(s.textContent||'').trim().replace(/[^\d:]/g,''),m=raw.match(/^(\d{1,2})(?::(\d{1,2}))?$/);
