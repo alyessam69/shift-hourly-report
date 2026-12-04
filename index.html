@@ -1467,7 +1467,20 @@ var SP3={cols:[80,80,100,88],tf:18,th:32,hf:20,hh:32,vf:17,vh:43};
 var LBLDEF={r:'Reactor',p:'Plodder'};
 function lbl(k){try{var o=(loadX()._lbl)||{};var v=String(o[k]===undefined?'':o[k]).replace(/\s+/g,' ').trim();return v||LBLDEF[k]}catch(e){return LBLDEF[k]}}
 function lblSpan(k){return '<span class="lbled" data-k="'+k+'" contenteditable="true" spellcheck="false" title="Tap to rename this table (applies to every hour and shift)">'+esc(lbl(k))+'</span>'}
-function putLbl(k,v){try{var X=loadX();X._lbl=X._lbl||{};X._lbl[k]=v;sset(XK,JSON.stringify(X))}catch(e){}}
+function putLbl(k,v){try{var X=loadX();X._lbl=X._lbl||{};if(String(X._lbl[k]===undefined?'':X._lbl[k])===String(v))return;X._lbl[k]=v;X._lblTs=Date.now();sset(XK,JSON.stringify(X))}catch(e){}}
+/* labels travel with Sync: {ts,r,p}. Only non-empty, non-default names are sent or applied, so a pull can never reset a name */
+function lblOut(){try{var X=loadX(),o=X._lbl||{},r={ts:+X._lblTs||0};['r','p'].forEach(function(k){var v=String(o[k]===undefined?'':o[k]).replace(/\s+/g,' ').trim();if(v&&v!==LBLDEF[k])r[k]=v});return r}catch(e){return {ts:0}}}
+function lblIn(rem){
+ if(!rem||typeof rem!=='object')return false;
+ var X=loadX(),lt=+X._lblTs||0,rt=+rem.ts||0;if(!(rt>lt))return false;
+ var o=X._lbl||{},ch=false;
+ ['r','p'].forEach(function(k){var v=String(rem[k]===undefined?'':rem[k]).replace(/\s+/g,' ').trim().slice(0,40);if(v&&v!==LBLDEF[k]&&v!==o[k]){o[k]=v;ch=true}});
+ if(!ch)return false;
+ X._lbl=o;X._lblTs=rt;
+ var was=SYNC.applying;SYNC.applying=true;try{sset(XK,JSON.stringify(X))}finally{SYNC.applying=was}
+ ['r','p'].forEach(function(k){var sh=lbl(k);[].forEach.call(document.querySelectorAll('.lbled[data-k="'+k+'"]'),function(x){if(x!==document.activeElement&&x.textContent!==sh)x.textContent=sh})});
+ return true;
+}
 function t1(){return tbl(lblSpan('r'),'#BFA340',SP1,['Mois%','FFA%','FA%'],['','N/A',''])}
 function t2(){return tbl(lblSpan('p'),'#A6A6A6',SP2,['Moisture %','FFA%','FA%','Y+5R','Capacity'],['','N/A','','',''])}
 var COLDEF='0.2 R / 1.1Y';
@@ -2533,7 +2546,7 @@ document.addEventListener('click',function(e){
  if(b){e.preventDefault();copyVisibleCardAndOpenOutlook()}
 });
 /* ===== build badge, safe update, Save all ===== */
-var BUILD='19';
+var BUILD='20';
 function showBuild(sw){var e=document.getElementById('bld');if(e)e.textContent='b'+BUILD+(window.ShrBridge?' APK':' web')+(sw?' \u00b7 '+sw:'')}
 function normLbl(t){return String(t||'').replace(/\s+/g,' ').trim().slice(0,40)}
 function isEditing(){var a=document.activeElement;return !!(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))}
@@ -2547,11 +2560,13 @@ function flushEdits(){
  if(document.querySelectorAll('.card .blk').length)saveAll();
 }
 function saveShow(cls,msg){
- var e=document.getElementById('saveRes');if(!e)return;
+ var e=document.getElementById('saveRes');if(!e)return;try{rbShow()}catch(x){}
  e.hidden=false;e.textContent=msg;
  e.style.background=cls==='ok'?'#e3f4e5':(cls==='warn'?'#fff3d6':'#fde3e3');
  e.style.color='#1c2230';e.style.borderColor=cls==='ok'?'#2e7d32':(cls==='warn'?'#b7791f':'#b00020');
 }
+/* what is stored on the device (read back from storage) and what the Sync payload carries */
+function lblNote(pushed){var a=[];try{var raw=localStorage.getItem(XK),o=(JSON.parse(raw)||{})._lbl||{};a.push('Reactor='+(String(o.r||'').trim()||'-'));a.push('Plodder='+(String(o.p||'').trim()||'-'))}catch(e){return ''}return ' | '+(pushed?'\u0627\u062a\u0628\u0639\u062a ':'\u0645\u062d\u0641\u0648\u0638 ')+a.join(' / ')+' | \u0634\u064a\u0641\u062a '+CUR}
 function hhmm(){var d=new Date();return (d.getHours()<10?'0':'')+d.getHours()+':'+(d.getMinutes()<10?'0':'')+d.getMinutes()}
 async function saveAllNow(){
  var btn=document.getElementById('saveAll');if(btn)btn.disabled=true;
@@ -2565,13 +2580,28 @@ async function saveAllNow(){
    ['r','p'].forEach(function(k){var src=document.querySelector('.lbled[data-k="'+k+'"]');if(src&&(st[k]===undefined?'':st[k])!==normLbl(src.textContent))throw new Error('\u0627\u0633\u0645 '+(k==='r'?'Reactor':'Plodder')+' \u0645\u0634 \u0627\u062a\u062d\u0641\u0638')});
   }catch(e){saveShow('err','\u0645\u0627\u0627\u062a\u062d\u0641\u0638\u0634 \u274c '+(e&&e.message||e));return}
   var cfg=null;try{cfg=syncCfg()}catch(e){}
-  if(!cfg){saveShow('warn','\u0627\u062a\u062d\u0641\u0638 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632 \u0628\u0633 (\u0627\u0644\u0640Sync \u0645\u0642\u0641\u0648\u0644) '+hhmm());return}
+  if(!cfg){saveShow('warn','\u0627\u062a\u062d\u0641\u0638 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632 \u0628\u0633 (\u0627\u0644\u0640Sync \u0645\u0642\u0641\u0648\u0644) '+hhmm()+lblNote(false));return}
   saveShow('warn','\u0627\u062a\u062d\u0641\u0638 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632.. \u0628\u0639\u0645\u0644 Sync');
-  try{clearTimeout(syncTimer);SYNC.state='busy';syncStatus();await syncPush();saveShow('ok','\u0627\u062a\u062d\u0641\u0638 \u0648\u0627\u062a\u0639\u0645\u0644 Sync '+hhmm()+' \u2705')}
-  catch(e){syncErr(e);saveShow('err','\u0627\u062a\u062d\u0641\u0638 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632 \u0628\u0633\u060c \u0627\u0644\u0640Sync \u0641\u0634\u0644: '+String(e&&e.message||e))}
+  try{clearTimeout(syncTimer);SYNC.state='busy';syncStatus();await syncPush();saveShow('ok','\u0627\u062a\u062d\u0641\u0638 \u0648\u0627\u062a\u0639\u0645\u0644 Sync '+hhmm()+' \u2705'+lblNote(true))}
+  catch(e){syncErr(e);saveShow('err','\u0627\u062a\u062d\u0641\u0638 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632 \u0628\u0633\u060c \u0627\u0644\u0640Sync \u0641\u0634\u0644: '+String(e&&e.message||e)+lblNote(false))}
  }finally{if(btn)btn.disabled=false}
 }
 document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('#saveAll');if(b)saveAllNow()});
+/* read-back line: the names as stored on the device, always visible, refreshed on every commit */
+function rbShow(){
+ try{
+  var e=document.getElementById('lblRb');
+  if(!e){var a=document.getElementById('saveRes');if(!a||!a.parentNode)return;e=document.createElement('div');e.id='lblRb';e.style.cssText='font-size:11px;color:var(--mut);margin:2px 8px;direction:rtl;text-align:right';a.parentNode.insertBefore(e,a.nextSibling)}
+  var o=(JSON.parse(localStorage.getItem(XK)||'{}')||{})._lbl||{};
+  e.textContent='\u0627\u0644\u0645\u062d\u0641\u0648\u0638 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632: Reactor = '+(String(o.r||'').trim()||'\u0627\u0641\u062a\u0631\u0627\u0636\u064a')+' | Plodder = '+(String(o.p||'').trim()||'\u0627\u0641\u062a\u0631\u0627\u0636\u064a');
+ }catch(err){}
+}
+/* commit points for a label: input, compositionend (Arabic/Android keyboards), blur. All read the live field. */
+function commitLbl(t){
+ if(!t||!t.classList||!t.classList.contains('lbled'))return;
+ var k=t.getAttribute('data-k');putLbl(k,normLbl(t.textContent));rbShow();
+}
+['input','compositionupdate','compositionend','focusout','keyup','blur'].forEach(function(n){document.addEventListener(n,function(e){commitLbl(e.target)},true)});
 function safeReload(){
  try{var t=+sessionStorage.getItem('shr_rl')||0;if(Date.now()-t<20000)return;sessionStorage.setItem('shr_rl',String(Date.now()))}catch(e){}
  try{flushEdits()}catch(e){}
@@ -2581,6 +2611,7 @@ function safeReload(){
 }
 window.addEventListener('load',function(){
  showBuild('');
+ rbShow();
  if(!('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)))return;
  navigator.serviceWorker.addEventListener('message',function(e){if(e.data&&e.data.v)showBuild(String(e.data.v).replace('shift-report-',''))});
  function askVer(){try{if(navigator.serviceWorker.controller)navigator.serviceWorker.controller.postMessage('version')}catch(e){}}
@@ -2670,7 +2701,7 @@ async function syncKey(saltB64){
 function syncPayload(){
  var v1=load(),x1=loadX(),shifts={};
  ['A','B','C'].forEach(function(k){shifts[k]={d:v1[k]||{},x:x1[k]||{},ts:SYNC.ts[k]||0}});
- return {v:1,ts:Date.now(),shifts:shifts};
+ return {v:1,ts:Date.now(),shifts:shifts,lbl:lblOut()};
 }
 function syncApply(k,rem){
  var v1=load(),x1=loadX();
@@ -2731,7 +2762,10 @@ async function syncPull(){
   if(!local||(rem.ts||0)>local){syncApply(k,rem);SYNC.ts[k]=rem.ts||0;changed=true;}
  });
  if(changed){syncPersist();if(typeof build==='function')build(CUR);if(typeof renderSummary==='function')renderSummary();}
+ var lc=false;try{lc=lblIn(pl.lbl)}catch(e){}
  SYNC.last=Date.now();SYNC.state='ok';syncStatus();
+ /* this device has names the cloud does not have yet: send them (never wipe, only add) */
+ try{var lo=lblOut(),rl=pl.lbl||{};if(!lc&&((lo.r&&lo.r!==rl.r)||(lo.p&&lo.p!==rl.p))&&(+lo.ts||0)>=(+rl.ts||0)&&!SYNC.applying){clearTimeout(syncTimer);syncTimer=setTimeout(function(){syncPush().catch(syncErr)},800)}}catch(e){}
 }
 function syncErr(e){SYNC.state='err';syncStatus(String(e&&e.message||e));}
 var syncTimer=null;
