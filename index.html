@@ -1483,6 +1483,7 @@ function lblMerge(rem){
  X._lbl=o;X._lblT=T;X._lblTs=Math.max(+X._lblTs||0,R.rt,R.pt);
  var was=SYNC.applying;SYNC.applying=true;try{sset(XK,JSON.stringify(X))}finally{SYNC.applying=was}
  ['r','p'].forEach(function(k){var sh=lbl(k);[].forEach.call(document.querySelectorAll('.lbled[data-k="'+k+'"]'),function(x){if(x!==document.activeElement&&x.textContent!==sh)x.textContent=sh})});
+ try{rbShow()}catch(e){}
  return true;
 }
 function t1(){return tbl(lblSpan('r'),'#BFA340',SP1,['Mois%','FFA%','FA%'],['','N/A',''])}
@@ -1491,7 +1492,7 @@ var COLDEF='0.2 R / 1.1Y';
 function shf(){var o=xs().sh||{};function i(f,l,ph,dv){var v=(o[f]!==undefined&&o[f]!==null&&o[f]!=='')?o[f]:(dv||'');return '<label>'+l+'<br><input data-f="'+f+'" inputmode="decimal" placeholder="'+ph+'" value="'+esc(v)+'"></label>'}
  return '<div class="shf nocopy">Shift analyses \u2013 type once, used for both samples (not copied)<div class="row">'+i('iv','IV','42.2')+i('ti','Titre','45.5')+i('col','Color',COLDEF,COLDEF)+'</div></div>'}
 function t3c(card,time){return shf()+t3(time)}
-function t3(time){return tbl(lblSpan('p')+' (<span class="t3ed" contenteditable="true" spellcheck="false" title="Tap to change the hour of this Plodder analysis">'+time+'</span>)','#9DC3E6',SP3,['CL %','Gly%','EDTA%','TFM'],['','','',''])}
+function t3(time){return tbl('Plodder (<span class="t3ed" contenteditable="true" spellcheck="false" title="Tap to change the hour of this Plodder analysis">'+time+'</span>)','#9DC3E6',SP3,['CL %','Gly%','EDTA%','TFM'],['','','',''])}
 function cellTxt(x){return x.textContent.replace(/\u00a0/g,'').trim()}
 function load(){
  try{
@@ -2589,7 +2590,7 @@ document.addEventListener('click',function(e){
  if(b){e.preventDefault();copyVisibleCardAndOpenOutlook()}
 });
 /* ===== build badge, safe update, Save all ===== */
-var BUILD='22';
+var BUILD='23';
 function showBuild(sw){var e=document.getElementById('bld');if(e)e.textContent='b'+BUILD+(window.ShrBridge?' APK':' web')+(sw?' \u00b7 '+sw:'')}
 function normLbl(t){return String(t||'').replace(/\s+/g,' ').trim().slice(0,40)}
 function isEditing(){var a=document.activeElement;return !!(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))}
@@ -2826,6 +2827,7 @@ function syncRebuildUI(){
   var y=window.scrollY;
   if(typeof build==='function')build(CUR);
   if(typeof renderSummary==='function')renderSummary();
+  try{rbShow()}catch(e){}
   window.scrollTo(0,y);
  }catch(e){}
 }
