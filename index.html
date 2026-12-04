@@ -1515,7 +1515,12 @@ function load(){
 }
 function canon(o){if(o===null||typeof o!=='object')return JSON.stringify(o);if(Array.isArray(o))return '['+o.map(canon).join(',')+']';return '{'+Object.keys(o).sort().map(function(k){return JSON.stringify(k)+':'+canon(o[k])}).join(',')+'}'}
 function recSigS(r){return canon({ck:!!r.ck,t3:r.t3||'',t3m:r.t3m||'',v:r.v||[],tm:r.tm?1:0,ps:r.ps===0?0:1})}
-function domRec(c){var ck=c.querySelector('.ck');if(!ck)return null;var v=[];[].forEach.call(c.querySelectorAll('.blk td[contenteditable]'),function(x){v.push(cellTxt(x))});return {ck:ck.checked,t3:c._t3||'',t3m:c._t3man||'',v:v,tm:c._tm?1:0,ps:(c._ps===false)?0:1}}
+/* how many of the twelve cells carry a value: a record with values beats one without when neither side has an edit time */
+function valCount(r){var n=0,v=(r&&r.v)||[];for(var i=0;i<v.length;i++){if(String(v[i]==null?'':v[i]).trim()!=='')n++}return n}
+function domRec(c){var ck=c.querySelector('.ck');if(!ck)return null;var v=[];[].forEach.call(c.querySelectorAll('.blk td[contenteditable]'),function(x){v.push(cellTxt(x))});
+ if(v.length>=12)c._tail=v.slice(8,12);
+ else if(c._tail){for(var i=v.length;i<12;i++)v.push(c._tail[i-8]||'')}
+ return {ck:ck.checked,t3:c._t3||'',t3m:c._t3man||'',v:v,tm:c._tm?1:0,ps:(c._ps===false)?0:1}}
 /* every card remembers what it showed when it was drawn; only a card the user really changed is written (with its own edit time) */
 function markCards(){try{autoTfmCards()}catch(e){}[].forEach.call(document.querySelectorAll('.card'),function(c){var r=domRec(c);if(r)c._sig=recSigS(r)})}
 function saveAll(){
@@ -1555,6 +1560,7 @@ function build(key){
   var slot=card.querySelector('.slot'),ck=card.querySelector('.ck');
   var on=sv?sv.ck:samp;
   if(on){ck.checked=true;card._t3=(sv&&sv.t3)||pad(h);card._t3man=(sv&&sv.t3m)||'';slot.innerHTML=t3c(card,card._t3)}
+  card._tail=(sv&&sv.v&&sv.v.length>=12)?sv.v.slice(8,12):['','','',''];
   if(sv){fillCells(card,sv.v);card._tm=!!sv.tm}
   card._ps=!(sv&&sv.ps===0);
   var psSel=card.querySelector('.ps'),psLbl=card.querySelector('.psl');
@@ -1569,6 +1575,8 @@ function build(key){
    slot.innerHTML=t3c(card,card._t3);
    if(src){var sc=src.querySelectorAll('.slot td[contenteditable]'),dc=slot.querySelectorAll('td[contenteditable]');
     for(var k=0;k<dc.length&&k<sc.length;k++){var t=cellTxt(sc[k]);dc[k].innerHTML=t||'&nbsp;'}}
+   /* the card's own four values (kept while the box was off) win over the copy from the sample */
+   if(card._tail&&card._tail.some(function(x){return String(x||'').trim()!==''})){var dt=slot.querySelectorAll('td[contenteditable]');for(var q=0;q<dt.length&&q<4;q++){dt[q].innerHTML=card._tail[q]?String(card._tail[q]).replace(/</g,'&lt;'):'&nbsp;'}}
    saveAll();
   };
   card.querySelector('.cp').onclick=function(e){copyBlk(card.querySelector('.blk'),e.target)};
@@ -1585,6 +1593,7 @@ function build(key){
  };
  m.appendChild(cl);
  markCards();
+ storeTfm();
  window.scrollTo(0,0);
 }
 document.addEventListener('focusout',function(e){var t=e.target;if(!t.classList||!t.classList.contains('lbled'))return;
@@ -2126,6 +2135,24 @@ function autoTfmCards(){
   if(!r.miss.length)T.innerHTML=r.val.toFixed(2);else if(T.textContent.trim()!=='')T.innerHTML='&nbsp;';
  });
 }
+/* the TFM cell is calculated, so the stored value follows the calculation: the card, the summary, the Excel and the cloud always hold the same number.
+   This never changes an edit time: it only corrects the stored copy of a calculated value. */
+function storeTfm(){
+ try{
+  var all=load(),cur=all[CUR]||{},changed=false;
+  [].forEach.call(document.querySelectorAll('.card'),function(c){
+   if(c._h==null||c._tm)return;
+   var ck=c.querySelector('.ck');if(!ck||!ck.checked)return;
+   var cells=c.querySelectorAll('.blk td[contenteditable]');if(cells.length<12)return;
+   if(cells[11]===document.activeElement)return;
+   var rec=cur[c._h];if(!rec||!rec.v)return;
+   var a=[].map.call(cells,cellTxt),r=tfmCore(a[3],a[4],a[5],a[8],a[9],a[10]);
+   var val=r.miss.length?'':r.val.toFixed(2);
+   if(String(rec.v[11]==null?'':rec.v[11])!==val){rec.v[11]=val;changed=true}
+  });
+  if(changed)sset(KEY,JSON.stringify(all));
+ }catch(e){}
+}
 function autoK(){
  [].forEach.call(document.querySelectorAll('#tR tr'),function(tr){
   var c=tr.children;if(c.length<18)return;var K=c[9];if(K===document.activeElement)return;
@@ -2562,7 +2589,7 @@ document.addEventListener('click',function(e){
  if(b){e.preventDefault();copyVisibleCardAndOpenOutlook()}
 });
 /* ===== build badge, safe update, Save all ===== */
-var BUILD='21';
+var BUILD='22';
 function showBuild(sw){var e=document.getElementById('bld');if(e)e.textContent='b'+BUILD+(window.ShrBridge?' APK':' web')+(sw?' \u00b7 '+sw:'')}
 function normLbl(t){return String(t||'').replace(/\s+/g,' ').trim().slice(0,40)}
 function isEditing(){var a=document.activeElement;return !!(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))}
@@ -2734,6 +2761,14 @@ function syncStatus(msg){
   :(SYNC.state==='err'?'Sync error':(SYNC.state==='busy'?'Syncing...':'Sync off'));
  el.title=msg||'';
 }
+/* the TFM cell is a calculated value: after a merge the record carries the value calculated from its own cells, so the card,
+   the summary, the Excel and the cloud cannot disagree (a TFM typed by hand, tm=1, is left alone) */
+function tfmOfRec(r){
+ if(!r||r.tm)return r;var v=r.v;if(!v||v.length<12)return r;
+ var c=tfmCore(v[3],v[4],v[5],v[8],v[9],v[10]);var val=c.miss.length?'':c.val.toFixed(2);
+ if(String(v[11]==null?'':v[11])!==val){r.v=v.slice();r.v[11]=val}
+ return r;
+}
 /* merge one shift: every hour keeps the version with the later edit time (mt); a tie between two old copies without mt falls back to the old shift timestamp */
 function mergeShiftLocal(k,R,remTs){
  var v1=load(),x1=loadX();
@@ -2749,8 +2784,15 @@ function mergeShiftLocal(k,R,remTs){
    var ml=+l.mt||0,mr=+r.mt||0;
    if(mr>ml)pick=r;else if(ml>mr)pick=l;
    else if(recSigS(l)===recSigS(r))pick=l;
-   else pick=preferRemote?r:l;
+   else{
+    /* no edit time on one side or both: the record that carries the values wins, so a stale copy cannot wipe a filled hour;
+       when both carry the same number of values the order of the content decides, so two copies settle on one record instead of pushing at each other */
+    var vl=valCount(l),vr=valCount(r);
+    if(vl!==vr)pick=vl>vr?l:r;
+    else{SYNC.tieLocal=true;pick=l}
+   }
   }
+  pick=tfmOfRec(pick);
   if(clr&&(+pick.mt||0)<=clr){if(l)hours++;return}
   out[h]=pick;
   if(!l||canon(l)!==canon(pick))hours++;
@@ -2809,15 +2851,23 @@ async function syncFetch(cfg){
 async function syncCycle(){
  var cfg=syncCfg();if(!cfg)return {off:true};
  var res={pulled:0,pushed:false,same:false,lbl:false};
- SYNC.dirty=false;
- var pl=await syncFetch(cfg);
+ SYNC.dirty=false;SYNC.tieLocal=false;
+ var pl=await syncFetch(cfg);var m=null;
+ var rkO=(pl&&pl.shifts)?syncContentKey(pl):null;
+ /* the cloud copy's calculated TFM is normalised before the merge, so a stale calculated value never counts as a real difference */
+ if(pl&&pl.shifts){['A','B','C'].forEach(function(k){var d=(pl.shifts[k]||{}).d||{};Object.keys(d).forEach(function(h){d[h]=tfmOfRec(d[h])})})}
+ var rkN=(pl&&pl.shifts)?syncContentKey(pl):null;
  if(pl&&pl.shifts){
-  var m=mergeAll(pl);res.pulled=m.hours;res.lbl=m.lbl;
+  m=mergeAll(pl);res.pulled=m.hours;res.lbl=m.lbl;
   if(m.hours||m.lbl)syncRebuildUI();
  }
- var mine=syncPayload();
- var rk=(pl&&pl.shifts)?syncContentKey(pl):null;
- if(rk!==null&&syncContentKey(mine)===rk){res.same=true;SYNC.last=Date.now();SYNC.state='ok';syncStatus();return res}
+ var mine=syncPayload(),mk=syncContentKey(mine);
+ if(rkO!==null&&mk===rkO){res.same=true;SYNC.last=Date.now();SYNC.state='ok';syncStatus();return res}
+ if(!(rkN!==null&&mk===rkN)&&SYNC.tieLocal&&m&&!(m.hours||m.lbl)){
+  /* the cloud holds a different copy of an hour that has no edit time on either side: this device keeps the copy it shows
+     and does not push it back, so nothing was lost here and the two copies stop overwriting each other */
+  res.same=true;SYNC.last=Date.now();SYNC.state='ok';syncStatus();return res;
+ }
  ['A','B','C'].forEach(function(k){
   var rs=pl&&pl.shifts&&pl.shifts[k];
   var same=rs&&canon({d:rs.d||{},x:rs.x||{}})===canon({d:mine.shifts[k].d,x:mine.shifts[k].x});
