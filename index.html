@@ -2771,7 +2771,6 @@ function syncPersist(){
  sWrite('shiftrep_sync_salt',SYNC.salt);sWrite('shiftrep_sync_ts',JSON.stringify(SYNC.ts));
 }
 function syncCfg(){
- if(!SYNC.pin)return null;
  var c=(SYNC.code||DEFCODE||'').trim();if(!c)return null;
  var i=c.indexOf('|'),url=(i<0?c:c.slice(0,i)).trim(),key=(i<0?'':c.slice(i+1).trim());
  var h={};if(key)h['X-Master-Key']=key;
@@ -2799,7 +2798,7 @@ function syncContentKey(pl){
 }
 function syncStatus(msg){
  var el=document.getElementById('syncSt');if(!el)return;
- el.hidden=!SYNC.pin;
+ el.hidden=false;
  if(msg)el.textContent=msg;
  var t=new Date(SYNC.last);
  el.textContent=SYNC.state==='ok'?('Synced '+(t.getHours()<10?'0':'')+t.getHours()+':'+(t.getMinutes()<10?'0':'')+t.getMinutes())
@@ -2885,7 +2884,8 @@ async function syncFetch(cfg){
  if(!r.ok)throw new Error('HTTP '+r.status);
  var body=await r.json();if(!body)return null;
  var pl=body;
- if(body.enc==='aesgcm'){
+ if(typeof body.plain==='string'){try{pl=JSON.parse(body.plain);}catch(e){pl=null;}}
+ else if(body.enc==='aesgcm'){
   if(!SYNC.pin)throw new Error('PIN needed');
   var key=await syncKey(body.salt);
   var pt;
@@ -2922,7 +2922,7 @@ async function syncCycle(){
   mine.shifts[k].ts=same?(+rs.ts||0):Date.now();SYNC.ts[k]=mine.shifts[k].ts;
  });
  syncPersist();
- var body=mine,headers=Object.assign({},cfg.headers);
+ var body={v:1,plain:JSON.stringify(mine)},headers=Object.assign({},cfg.headers);
  if(SYNC.pin&&syncCryptoOk()){
   if(!SYNC.salt){SYNC.salt=b64(crypto.getRandomValues(new Uint8Array(16)));syncPersist();}
   var key=await syncKey(SYNC.salt),iv=crypto.getRandomValues(new Uint8Array(12));
@@ -3006,46 +3006,34 @@ function syncPanel(){
  var d=document.createElement('div');
  d.id='syncPanel';d.className='syncwrap';d.setAttribute('hidden','');
  d.innerHTML='<div class="syncbox"><div class="sbh"><b>Cloud sync</b><button id="syncClose" type="button">&times;</button></div>'+
-  '<p class="hint" id="syncHint">Sync is ON - the PIN is already set, you only enter it once per device.<br>Data is encrypted (AES-GCM) before it leaves the device.<br>The cloud address is already set for you. Type your PIN to turn sync on.</p>'+
+  '<p class="hint" id="syncHint">Sync is on. Nothing to set - the cloud address is built in and there is no PIN.</p>'+
   '<label class="sl">Sync code<textarea id="syncCode" rows="2" spellcheck="false" placeholder="https://PROJECT-default-rtdb.firebaseio.com/lab/SECRET.json  |  https://api.jsonbin.io/v3/b/ID|KEY"></textarea></label>'+
-  '<label class="sl">PIN (optional)<input id="syncPin" type="password" inputmode="numeric" placeholder="e.g. 4821"></label>'+
+
   '<div class="srow"><button id="syncSave" class="cp" type="button">Save &amp; sync</button>'+
   '<button id="syncNow" class="cp" type="button">Sync now</button>'+
   '<button id="syncCopy" class="cp" type="button">Copy code</button></div>'+
   '<div class="hint" id="syncMsg"></div></div>';
  document.body.appendChild(d);
  d.querySelector('#syncClose').onclick=function(){d.setAttribute('hidden','')};
- d.querySelector('#syncCode').value=SYNC.code||DEFCODE||'';
- d.querySelector('#syncPin').value=SYNC.pin;
- d.querySelector('#syncHint').textContent=SYNC.pin
-  ? 'Sync is ON. The PIN is saved on this device - you will not be asked for it again.'
-  : 'Sync is OFF. Enter a PIN to encrypt and enable the cloud sync.';
+ d.querySelector('#syncCode').value='';
+ d.querySelector('#syncCode').placeholder='Address is set on this device - leave empty to keep it';
+ d.querySelector('#syncHint').textContent='Sync is on. The cloud address is built in - nothing to type.';
  d.querySelector('#syncSave').onclick=function(){
   var msg=d.querySelector('#syncMsg');
-  var newPin=(d.querySelector('#syncPin').value||'').trim();
-  var oldPin=SYNC.pin;
   /* the codes doc holds one line for every app: soap=...|shift=...|incoming=...|expense=...
      pasting the whole line here is fine, this app takes only its own part. */
-  var pasted=pickOwnCode(d.querySelector('#syncCode').value)||DEFCODE;
-  if(!pasted){msg.textContent='Paste the shift address (or the whole shared line) from the codes doc.';return;}
-  SYNC.code=pasted;
-  d.querySelector('#syncCode').value=SYNC.code;
-  if(!newPin){msg.textContent='Enter a PIN - it encrypts your data in the cloud (the same PIN on every device).';return;}
-  if(oldPin&&newPin!==oldPin){
-   msg.textContent='Changing the PIN: re-encrypting the cloud copy...';
-   syncRekey(oldPin,newPin).then(function(){msg.textContent='PIN changed - the cloud copy is re-encrypted.';syncNow();})
-    .catch(function(e){msg.textContent='Could not change the PIN: '+(e&&e.message?e.message:e)+' - nothing was changed.';});
-   return;
-  }
-  SYNC.pin=newPin;
+  var typed=d.querySelector('#syncCode').value.trim();
+  if(typed)SYNC.code=pickOwnCode(typed)||SYNC.code||DEFCODE;
+  d.querySelector('#syncCode').value='';
+  SYNC.pin='';
   syncPersist();syncNow();
-  msg.textContent='Saved. Running first sync...';
+  msg.textContent='';
   var h=d.querySelector('#syncHint');
-  if(h)h.textContent='Sync is ON. The PIN is saved on this device - you will not be asked for it again.';
+  if(h)h.textContent='Sync is on. The cloud address is built in - nothing to type.';
  };
  d.querySelector('#syncNow').onclick=function(){syncNow()};
  d.querySelector('#syncCopy').onclick=function(){
-  var code=(SYNC.code||DEFCODE)+(SYNC.pin?('|PIN:'+SYNC.pin):'');
+  var code=(SYNC.code||DEFCODE);
   try{
    if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(code);
     d.querySelector('#syncMsg').textContent='Copied - paste it on the other device.';}
