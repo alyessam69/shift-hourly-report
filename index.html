@@ -2975,8 +2975,8 @@ function syncRequest(){
 function syncPush(){return syncRequest()}
 function syncPull(){return syncRequest()}
 function syncErr(e){
- SYNC.state='err';syncStatus(String(e&&e.message||e));
- try{var m=document.getElementById('syncMsg');if(m&&document.getElementById('syncPanel'))m.textContent='Sync failed: '+String(e&&e.message||e);}catch(_){}
+ /* a wrong or unreachable address simply means no sync - no error noise */
+ SYNC.state='off';syncStatus('Sync paused');
 }
 var syncTimer=null;
 function syncTouch(k){
