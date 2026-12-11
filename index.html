@@ -1,6 +1,13 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script>
+/* a one-time setup link (#sync=...) stores the code for every app on this origin, so nothing is typed */
+(function(){try{var m=(location.hash||'').match(/[#&]sync=([^&]+)/);if(!m)return;
+var v=decodeURIComponent(m[1]);if(v&&v.indexOf('=')>0){localStorage.setItem('instinct_sync_all',v);}
+try{history.replaceState(null,'',location.pathname+location.search);}catch(e){}}catch(e){}})();
+</script>
+
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
@@ -2595,7 +2602,7 @@ document.addEventListener('click',function(e){
  if(b){e.preventDefault();copyVisibleCardAndOpenOutlook()}
 });
 /* ===== build badge, safe update, Save all ===== */
-var BUILD='24';
+var BUILD='25';
 function showBuild(sw){var e=document.getElementById('bld');if(e)e.textContent='b'+BUILD+(window.ShrBridge?' APK':' web')+(sw?' \u00b7 '+sw:'')}
 function normLbl(t){return String(t||'').replace(/\s+/g,' ').trim().slice(0,40)}
 function isEditing(){var a=document.activeElement;return !!(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))}
@@ -2730,12 +2737,29 @@ function instinctSharedCodes(){
   }catch(e){}
   return out;
 }
-var DEFCODE='https://soap-lab-shift-sync-default-rtdb.europe-west1.firebasedatabase.app/lab/shift-40266e02ffb7ac507bcc846a.json';
+var DEFCODE=String(window.INSTINCT_CLOUD||'').trim();   /* set by sync-default.js inside the APK; on the web a setup link fills the shared key */
 function sRead(k,d){try{var v=localStorage.getItem(k);return v===null?d:v}catch(e){return d}}
 function sWrite(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+function pickOwnCode(txt){
+ var t=String(txt||'').trim();
+ if(!t)return '';
+ if(t.indexOf('=')>0&&t.indexOf('http')!==0){
+  var out='';
+  try{
+   t.split(/[\n|,]+/).forEach(function(part){
+    var i=part.indexOf('=');
+    if(i>0&&part.slice(0,i).trim().toLowerCase()==='shift')out=part.slice(i+1).trim();
+   });
+  }catch(e){}
+  if(out)return out;
+ }
+ return t;
+}
 function syncLoad(){
  try{
-  SYNC.code=(instinctSharedCodes().shift||sRead('shiftrep_sync_code',''));
+  var _raw=(instinctSharedCodes().shift||sRead('shiftrep_sync_code',''));
+  SYNC.code=pickOwnCode(_raw)||DEFCODE;
+  if(SYNC.code!==String(_raw||'').trim())sWrite('shiftrep_sync_code',SYNC.code);
   var _p=sRead('shiftrep_sync_pin',null);
   SYNC.pin=(_p===null?'':_p);
   SYNC.salt=sRead('shiftrep_sync_salt','');
@@ -2950,7 +2974,10 @@ function syncRequest(){
 }
 function syncPush(){return syncRequest()}
 function syncPull(){return syncRequest()}
-function syncErr(e){SYNC.state='err';syncStatus(String(e&&e.message||e));}
+function syncErr(e){
+ SYNC.state='err';syncStatus(String(e&&e.message||e));
+ try{var m=document.getElementById('syncMsg');if(m&&document.getElementById('syncPanel'))m.textContent='Sync failed: '+String(e&&e.message||e);}catch(_){}
+}
 var syncTimer=null;
 function syncTouch(k){
  if(SYNC.applying)return;
@@ -2979,7 +3006,7 @@ function syncPanel(){
  var d=document.createElement('div');
  d.id='syncPanel';d.className='syncwrap';d.setAttribute('hidden','');
  d.innerHTML='<div class="syncbox"><div class="sbh"><b>Cloud sync</b><button id="syncClose" type="button">&times;</button></div>'+
-  '<p class="hint" id="syncHint">Sync is ON - the PIN is already set, you only enter it once per device.<br>Data is encrypted (AES-GCM) before it leaves the device.<br>Paste the shift address from the codes doc, or the whole shared line - this app picks its own part.</p>'+
+  '<p class="hint" id="syncHint">Sync is ON - the PIN is already set, you only enter it once per device.<br>Data is encrypted (AES-GCM) before it leaves the device.<br>The cloud address is already set for you. Type your PIN to turn sync on.</p>'+
   '<label class="sl">Sync code<textarea id="syncCode" rows="2" spellcheck="false" placeholder="https://PROJECT-default-rtdb.firebaseio.com/lab/SECRET.json  |  https://api.jsonbin.io/v3/b/ID|KEY"></textarea></label>'+
   '<label class="sl">PIN (optional)<input id="syncPin" type="password" inputmode="numeric" placeholder="e.g. 4821"></label>'+
   '<div class="srow"><button id="syncSave" class="cp" type="button">Save &amp; sync</button>'+
@@ -2988,7 +3015,7 @@ function syncPanel(){
   '<div class="hint" id="syncMsg"></div></div>';
  document.body.appendChild(d);
  d.querySelector('#syncClose').onclick=function(){d.setAttribute('hidden','')};
- d.querySelector('#syncCode').value=(SYNC.code&&SYNC.code!==DEFCODE)?SYNC.code:'';
+ d.querySelector('#syncCode').value=SYNC.code||DEFCODE||'';
  d.querySelector('#syncPin').value=SYNC.pin;
  d.querySelector('#syncHint').textContent=SYNC.pin
   ? 'Sync is ON. The PIN is saved on this device - you will not be asked for it again.'
@@ -2997,19 +3024,12 @@ function syncPanel(){
   var msg=d.querySelector('#syncMsg');
   var newPin=(d.querySelector('#syncPin').value||'').trim();
   var oldPin=SYNC.pin;
-  var pasted=(d.querySelector('#syncCode').value||'').trim();
   /* the codes doc holds one line for every app: soap=...|shift=...|incoming=...|expense=...
      pasting the whole line here is fine, this app takes only its own part. */
-  if(pasted&&pasted.indexOf('=')>0&&pasted.indexOf('http')!==0){
-   try{
-    pasted.split(/[\n|,]+/).forEach(function(part){
-     var i=part.indexOf('=');
-     if(i>0&&part.slice(0,i).trim().toLowerCase()==='shift')pasted=part.slice(i+1).trim();
-    });
-   }catch(e){}
-  }
+  var pasted=pickOwnCode(d.querySelector('#syncCode').value)||DEFCODE;
   if(!pasted){msg.textContent='Paste the shift address (or the whole shared line) from the codes doc.';return;}
   SYNC.code=pasted;
+  d.querySelector('#syncCode').value=SYNC.code;
   if(!newPin){msg.textContent='Enter a PIN - it encrypts your data in the cloud (the same PIN on every device).';return;}
   if(oldPin&&newPin!==oldPin){
    msg.textContent='Changing the PIN: re-encrypting the cloud copy...';
@@ -3020,6 +3040,8 @@ function syncPanel(){
   SYNC.pin=newPin;
   syncPersist();syncNow();
   msg.textContent='Saved. Running first sync...';
+  var h=d.querySelector('#syncHint');
+  if(h)h.textContent='Sync is ON. The PIN is saved on this device - you will not be asked for it again.';
  };
  d.querySelector('#syncNow').onclick=function(){syncNow()};
  d.querySelector('#syncCopy').onclick=function(){
