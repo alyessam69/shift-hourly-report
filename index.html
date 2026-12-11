@@ -907,6 +907,11 @@ body.soapbg .ctl{color:var(--mut)}
 .ipbox input{padding:6px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;background:var(--bg);color:var(--ink);max-width:210px}
 </style>
 </style>
+<script>
+/* inside the Android app the native layer exposes window.ShrBridge: load the bridge file here so it
+   is ready before the app runs (the native layer's own check then sees it). In a browser this does nothing. */
+(function(){try{if(window.ShrBridge){document.write('<scr'+'ipt src="android-bridge.js"><\/scr'+'ipt>');}}catch(e){}})();
+</script>
 </head>
 <body>
 <header>
