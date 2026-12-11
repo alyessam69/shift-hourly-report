@@ -2590,7 +2590,7 @@ document.addEventListener('click',function(e){
  if(b){e.preventDefault();copyVisibleCardAndOpenOutlook()}
 });
 /* ===== build badge, safe update, Save all ===== */
-var BUILD='23';
+var BUILD='24';
 function showBuild(sw){var e=document.getElementById('bld');if(e)e.textContent='b'+BUILD+(window.ShrBridge?' APK':' web')+(sw?' \u00b7 '+sw:'')}
 function normLbl(t){return String(t||'').replace(/\s+/g,' ').trim().slice(0,40)}
 function isEditing(){var a=document.activeElement;return !!(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))}
@@ -2710,14 +2710,13 @@ window.addEventListener('load',function(){
    Setting a PIN encrypts the cloud copy (AES-GCM + PBKDF2).               */
 var SYNC={code:'',pin:'',salt:'',ts:{},last:0,state:'off',applying:false};
 var DEFCODE='https://soap-lab-shift-sync-default-rtdb.europe-west1.firebasedatabase.app/lab/shift-40266e02ffb7ac507bcc846a.json';
-var DEFPIN='2780';
 function sRead(k,d){try{var v=localStorage.getItem(k);return v===null?d:v}catch(e){return d}}
 function sWrite(k,v){try{localStorage.setItem(k,v)}catch(e){}}
 function syncLoad(){
  try{
   SYNC.code=sRead('shiftrep_sync_code','');
   var _p=sRead('shiftrep_sync_pin',null);
-  SYNC.pin=(_p===null?DEFPIN:_p);
+  SYNC.pin=(_p===null?'':_p);
   SYNC.salt=sRead('shiftrep_sync_salt','');
   SYNC.ts=JSON.parse(sRead('shiftrep_sync_ts','{}'))||{};
  }catch(e){}
@@ -2759,7 +2758,7 @@ function syncStatus(msg){
  if(msg)el.textContent=msg;
  var t=new Date(SYNC.last);
  el.textContent=SYNC.state==='ok'?('Synced '+(t.getHours()<10?'0':'')+t.getHours()+':'+(t.getMinutes()<10?'0':'')+t.getMinutes())
-  :(SYNC.state==='err'?'Sync error':(SYNC.state==='busy'?'Syncing...':'Sync off'));
+  :(SYNC.state==='err'?('Sync error'+(msg?': '+msg:'')):(SYNC.state==='busy'?'Syncing...':'Sync off'));
  el.title=msg||'';
 }
 /* the TFM cell is a calculated value: after a merge the record carries the value calculated from its own cells, so the card,
@@ -2844,7 +2843,9 @@ async function syncFetch(cfg){
  if(body.enc==='aesgcm'){
   if(!SYNC.pin)throw new Error('PIN needed');
   var key=await syncKey(body.salt);
-  var pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(body.iv)},key,unb64(body.ct));
+  var pt;
+  try{pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(body.iv)},key,unb64(body.ct));}
+  catch(e){throw new Error('wrong PIN for the cloud copy');}
   pl=JSON.parse(new TextDecoder().decode(pt));
  }
  return pl;
@@ -2888,6 +2889,37 @@ async function syncCycle(){
  if(!r.ok)throw new Error('HTTP '+r.status);
  res.pushed=true;SYNC.last=Date.now();SYNC.state='ok';syncStatus();
  return res;
+}
+/* change the encryption PIN: read the cloud with the old PIN, write it back encrypted with the new one.
+   Nothing is written unless the old PIN really opens the current cloud copy. */
+async function syncRekey(oldPin,newPin){
+ var keepPin=SYNC.pin,keepSalt=SYNC.salt;
+ try{
+  SYNC.pin=oldPin;
+  var cfg=syncCfg();if(!cfg)throw new Error('no sync code');
+  var pl=await syncFetch(cfg);
+  if(pl&&pl.shifts){['A','B','C'].forEach(function(k){var d=(pl.shifts[k]||{}).d||{};Object.keys(d).forEach(function(h){d[h]=tfmOfRec(d[h])})})}
+  if(pl&&pl.shifts){var m=mergeAll(pl);if(m.hours||m.lbl)syncRebuildUI();}
+  var mine=syncPayload();
+  ['A','B','C'].forEach(function(k){
+   var rs=pl&&pl.shifts&&pl.shifts[k];
+   var same=rs&&canon({d:rs.d||{},x:rs.x||{}})===canon({d:mine.shifts[k].d,x:mine.shifts[k].x});
+   mine.shifts[k].ts=same?(+rs.ts||0):Date.now();SYNC.ts[k]=mine.shifts[k].ts;
+  });
+  SYNC.pin=newPin;
+  SYNC.salt=b64(crypto.getRandomValues(new Uint8Array(16)));
+  syncPersist();
+  var key=await syncKey(SYNC.salt),iv=crypto.getRandomValues(new Uint8Array(12));
+  var ct=await crypto.subtle.encrypt({name:'AES-GCM',iv:iv},key,new TextEncoder().encode(JSON.stringify(mine)));
+  var headers=Object.assign({},cfg.headers);headers['Content-Type']='application/json';
+  var r=await fetch(cfg.url,{method:'PUT',headers:headers,body:JSON.stringify({v:1,enc:'aesgcm',salt:SYNC.salt,iv:b64(iv),ct:b64(new Uint8Array(ct))})});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  SYNC.last=Date.now();SYNC.state='ok';syncStatus();syncPersist();
+  return true;
+ }catch(e){
+  SYNC.pin=keepPin;SYNC.salt=keepSalt;syncPersist();
+  throw e;
+ }
 }
 var SQ={p:null,again:false};
 function syncRequest(){
@@ -2941,11 +2973,20 @@ function syncPanel(){
   ? 'Sync is ON. The PIN is saved on this device - you will not be asked for it again.'
   : 'Sync is OFF. Enter a PIN to encrypt and enable the cloud sync.';
  d.querySelector('#syncSave').onclick=function(){
+  var msg=d.querySelector('#syncMsg');
+  var newPin=(d.querySelector('#syncPin').value||'').trim();
+  var oldPin=SYNC.pin;
   SYNC.code=(d.querySelector('#syncCode').value||'').trim()||DEFCODE;
-  SYNC.pin=(d.querySelector('#syncPin').value||'').trim();
-  if(!SYNC.pin){d.querySelector('#syncMsg').textContent='Enter a PIN - it encrypts your data in the cloud (the same PIN on every device).';return;}
+  if(!newPin){msg.textContent='Enter a PIN - it encrypts your data in the cloud (the same PIN on every device).';return;}
+  if(oldPin&&newPin!==oldPin){
+   msg.textContent='Changing the PIN: re-encrypting the cloud copy...';
+   syncRekey(oldPin,newPin).then(function(){msg.textContent='PIN changed - the cloud copy is re-encrypted.';syncNow();})
+    .catch(function(e){msg.textContent='Could not change the PIN: '+(e&&e.message?e.message:e)+' - nothing was changed.';});
+   return;
+  }
+  SYNC.pin=newPin;
   syncPersist();syncNow();
-  d.querySelector('#syncMsg').textContent='Saved. Running first sync...';
+  msg.textContent='Saved. Running first sync...';
  };
  d.querySelector('#syncNow').onclick=function(){syncNow()};
  d.querySelector('#syncCopy').onclick=function(){
