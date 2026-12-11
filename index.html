@@ -2979,7 +2979,7 @@ function syncPanel(){
  var d=document.createElement('div');
  d.id='syncPanel';d.className='syncwrap';d.setAttribute('hidden','');
  d.innerHTML='<div class="syncbox"><div class="sbh"><b>Cloud sync</b><button id="syncClose" type="button">&times;</button></div>'+
-  '<p class="hint" id="syncHint">Sync is ON - the PIN is already set, you only enter it once per device.<br>Data is encrypted (AES-GCM) before it leaves the device.<br>Want another cloud? Paste a different URL here (Firebase URL, or JSONBin URL|master key).</p>'+
+  '<p class="hint" id="syncHint">Sync is ON - the PIN is already set, you only enter it once per device.<br>Data is encrypted (AES-GCM) before it leaves the device.<br>Paste the shift address from the codes doc, or the whole shared line - this app picks its own part.</p>'+
   '<label class="sl">Sync code<textarea id="syncCode" rows="2" spellcheck="false" placeholder="https://PROJECT-default-rtdb.firebaseio.com/lab/SECRET.json  |  https://api.jsonbin.io/v3/b/ID|KEY"></textarea></label>'+
   '<label class="sl">PIN (optional)<input id="syncPin" type="password" inputmode="numeric" placeholder="e.g. 4821"></label>'+
   '<div class="srow"><button id="syncSave" class="cp" type="button">Save &amp; sync</button>'+
@@ -2988,7 +2988,7 @@ function syncPanel(){
   '<div class="hint" id="syncMsg"></div></div>';
  document.body.appendChild(d);
  d.querySelector('#syncClose').onclick=function(){d.setAttribute('hidden','')};
- d.querySelector('#syncCode').value=SYNC.code||DEFCODE;
+ d.querySelector('#syncCode').value=(SYNC.code&&SYNC.code!==DEFCODE)?SYNC.code:'';
  d.querySelector('#syncPin').value=SYNC.pin;
  d.querySelector('#syncHint').textContent=SYNC.pin
   ? 'Sync is ON. The PIN is saved on this device - you will not be asked for it again.'
@@ -2997,7 +2997,19 @@ function syncPanel(){
   var msg=d.querySelector('#syncMsg');
   var newPin=(d.querySelector('#syncPin').value||'').trim();
   var oldPin=SYNC.pin;
-  SYNC.code=(d.querySelector('#syncCode').value||'').trim()||DEFCODE;
+  var pasted=(d.querySelector('#syncCode').value||'').trim();
+  /* the codes doc holds one line for every app: soap=...|shift=...|incoming=...|expense=...
+     pasting the whole line here is fine, this app takes only its own part. */
+  if(pasted&&pasted.indexOf('=')>0&&pasted.indexOf('http')!==0){
+   try{
+    pasted.split(/[\n|,]+/).forEach(function(part){
+     var i=part.indexOf('=');
+     if(i>0&&part.slice(0,i).trim().toLowerCase()==='shift')pasted=part.slice(i+1).trim();
+    });
+   }catch(e){}
+  }
+  if(!pasted){msg.textContent='Paste the shift address (or the whole shared line) from the codes doc.';return;}
+  SYNC.code=pasted;
   if(!newPin){msg.textContent='Enter a PIN - it encrypts your data in the cloud (the same PIN on every device).';return;}
   if(oldPin&&newPin!==oldPin){
    msg.textContent='Changing the PIN: re-encrypting the cloud copy...';
