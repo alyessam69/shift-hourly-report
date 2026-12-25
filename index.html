@@ -2601,7 +2601,7 @@ document.addEventListener('click',function(e){
  if(b){e.preventDefault();copyVisibleCardAndOpenOutlook()}
 });
 /* ===== build badge, safe update, Save all ===== */
-var BUILD='27';
+var BUILD='28';
 function showBuild(sw){var e=document.getElementById('bld');if(e)e.textContent='b'+BUILD+(window.ShrBridge?' APK':' web')+(sw?' \u00b7 '+sw:'')}
 function normLbl(t){return String(t||'').replace(/\s+/g,' ').trim().slice(0,40)}
 function isEditing(){var a=document.activeElement;return !!(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))}
@@ -3595,11 +3595,14 @@ function xlPlan(){
   var el=document.getElementById('xlPlan'); if(!el||!xlBook)return;
   var t=xlTargetSheet();
   if(!t){el.innerHTML='<b>No sheet with a date was found in this workbook.</b>';return}
-  var r=xlNextRow(t.ws,2,18);
-  var n=hourData().length;
+  var X=xs(),data=registeredRows(hourData()),rows=[];
+  data.forEach(function(d){var v=vals('p',d,X); if(v)rows.push(v)});
+  var plan=rows.length?xlPlanRows(t.ws,rows):[];
+  var r=plan.length?plan[0].row:xlNextRow(t.ws,2,18);
+  var n=plan.length;
   var first=xlSheetList(xlBook)[0];
   var why=(first&&t&&t.ws.name===first.ws.name)?'the sheet that was updated last':'your choice';
-  el.innerHTML='<b>📥 '+n+' row(s) → '+t.ws.name+'</b> · starting at row '+r+
+  el.innerHTML='<b>📥 '+n+' row(s) → '+t.ws.name+'</b> · '+(n?'row '+r+'–'+plan[plan.length-1].row:'starting at row '+r)+
     ' · '+why+' ('+xlSerialToDMY(t.max)+') · date '+curDMY();
 }
 /* one hour = one row, exactly the same values as the Export to Excel sheet */
