@@ -2431,8 +2431,7 @@ function expBar(){var d=document.createElement('div');d.className='exp';
  [].forEach.call(d.querySelectorAll('button'),function(b){b.onclick=function(){exportXlsx(b.getAttribute('data-x'))}});
  return d}
 async function exportXlsx(kind){
- var dl=null;try{dl=await window.claude.use('downloads')}catch(e){}
- if(!dl)dl={save:function(o){return new Promise(function(res){var b=o.data instanceof Blob?o.data:new Blob([o.data],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});var u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=o.filename;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(u);a.remove()},2000);res({status:'saved'})})}};
+ var dl={save:function(o){return new Promise(function(res){var b=o.data instanceof Blob?o.data:new Blob([o.data],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});var u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=o.filename;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(u);a.remove()},2000);res({status:'saved'})})}};
  var sh=[];if(kind==='R'||kind==='B')sh.push(extractSheet('R','Reactor'));if(kind==='P'||kind==='B')sh.push(extractSheet('P','Plodder'));if(kind==='S'||kind==='B')sh.push(extractSheet('S','Swing Noodles'));
  sh=sh.filter(Boolean);if(!sh.length){toast('Nothing to export');return}
  var X=xs(),nm='Shift_'+CUR+'_'+(kind==='R'?'Reactor_':kind==='P'?'Plodder_':kind==='S'?'Swing_Noodles_':'')+curDMY().replace(/\//g,'-')+'.xlsx';
@@ -2602,7 +2601,7 @@ document.addEventListener('click',function(e){
  if(b){e.preventDefault();copyVisibleCardAndOpenOutlook()}
 });
 /* ===== build badge, safe update, Save all ===== */
-var BUILD='25';
+var BUILD='26';
 function showBuild(sw){var e=document.getElementById('bld');if(e)e.textContent='b'+BUILD+(window.ShrBridge?' APK':' web')+(sw?' \u00b7 '+sw:'')}
 function normLbl(t){return String(t||'').replace(/\s+/g,' ').trim().slice(0,40)}
 function isEditing(){var a=document.activeElement;return !!(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))}
@@ -2720,7 +2719,7 @@ window.addEventListener('load',function(){
    Data is stored in a tiny JSON document per shift and merged by timestamp,
    so two devices can both work without overwriting each other.
    Setting a PIN encrypts the cloud copy (AES-GCM + PBKDF2).               */
-var SYNC={code:'',pin:'',salt:'',ts:{},last:0,state:'off',applying:false};
+var SYNC={code:'',pin:'',salt:'',ts:{},last:0,state:'off',applying:false,etag:''};
 
 /* ---- one code for every app on this origin ----
    The soap app is the only place it is pasted. Everything else reads this key. */
@@ -2878,8 +2877,16 @@ document.addEventListener('focusout',function(){
  if(SYNC.pendingUI)setTimeout(function(){if(SYNC.pendingUI&&!isEditing())syncRebuildUI()},400);
  if(SYNC.dirty&&syncCfg()){clearTimeout(syncTimer);syncTimer=setTimeout(function(){syncRequest().catch(syncErr)},150)}
 },true);
+/* Firebase Realtime Database can hand out an ETag: the GET asks for it and the PUT
+   sends it back as If-Match, so a save that lands on top of another device's save is
+   refused (412) instead of silently overwriting it. A JSONBin-style endpoint gets
+   exactly the same request as before. */
+function syncIsFirebase(url){return /firebaseio\.com|firebasedatabase\.app/i.test(String(url||''))}
 async function syncFetch(cfg){
- var r=await fetch(cfg.url,{headers:cfg.headers});
+ var h=Object.assign({},cfg.headers),fb=syncIsFirebase(cfg.url);
+ if(fb)h['X-Firebase-ETag']='true';
+ var r=await fetch(cfg.url,{headers:h});
+ SYNC.etag=(fb&&r.ok)?(r.headers.get('ETag')||''):'';
  if(r.status===404)return null;
  if(!r.ok)throw new Error('HTTP '+r.status);
  var body=await r.json();if(!body)return null;
@@ -2894,6 +2901,28 @@ async function syncFetch(cfg){
   pl=JSON.parse(new TextDecoder().decode(pt));
  }
  return pl;
+}
+/* the per-shift timestamp of the copy this device sends: an unchanged shift keeps the
+   cloud's stamp, a changed one gets the time of the edit */
+function syncStampMine(mine,pl){
+ ['A','B','C'].forEach(function(k){
+  var rs=pl&&pl.shifts&&pl.shifts[k];
+  var same=rs&&canon({d:rs.d||{},x:rs.x||{}})===canon({d:mine.shifts[k].d,x:mine.shifts[k].x});
+  mine.shifts[k].ts=same?(+rs.ts||0):Date.now();SYNC.ts[k]=mine.shifts[k].ts;
+ });
+}
+/* the body of one save: plain JSON on the secret path, encrypted only when a PIN is
+   set on this device (no PIN = the model chosen on 2026-12-11: the path is the lock) */
+async function syncBody(mine,cfg){
+ var body={v:1,plain:JSON.stringify(mine)},headers=Object.assign({},cfg.headers);
+ if(SYNC.pin&&syncCryptoOk()){
+  if(!SYNC.salt){SYNC.salt=b64(crypto.getRandomValues(new Uint8Array(16)));syncPersist();}
+  var key=await syncKey(SYNC.salt),iv=crypto.getRandomValues(new Uint8Array(12));
+  var ct=await crypto.subtle.encrypt({name:'AES-GCM',iv:iv},key,new TextEncoder().encode(JSON.stringify(mine)));
+  body={v:1,enc:'aesgcm',salt:SYNC.salt,iv:b64(iv),ct:b64(new Uint8Array(ct))};
+ }
+ headers['Content-Type']='application/json';
+ return {body:body,headers:headers};
 }
 /* one sync cycle: read the cloud, merge it into this device, then send only if the merged result differs from the cloud */
 async function syncCycle(){
@@ -2916,21 +2945,27 @@ async function syncCycle(){
      and does not push it back, so nothing was lost here and the two copies stop overwriting each other */
   res.same=true;SYNC.last=Date.now();SYNC.state='ok';syncStatus();return res;
  }
- ['A','B','C'].forEach(function(k){
-  var rs=pl&&pl.shifts&&pl.shifts[k];
-  var same=rs&&canon({d:rs.d||{},x:rs.x||{}})===canon({d:mine.shifts[k].d,x:mine.shifts[k].x});
-  mine.shifts[k].ts=same?(+rs.ts||0):Date.now();SYNC.ts[k]=mine.shifts[k].ts;
- });
+ syncStampMine(mine,pl);
  syncPersist();
- var body={v:1,plain:JSON.stringify(mine)},headers=Object.assign({},cfg.headers);
- if(SYNC.pin&&syncCryptoOk()){
-  if(!SYNC.salt){SYNC.salt=b64(crypto.getRandomValues(new Uint8Array(16)));syncPersist();}
-  var key=await syncKey(SYNC.salt),iv=crypto.getRandomValues(new Uint8Array(12));
-  var ct=await crypto.subtle.encrypt({name:'AES-GCM',iv:iv},key,new TextEncoder().encode(JSON.stringify(mine)));
-  body={v:1,enc:'aesgcm',salt:SYNC.salt,iv:b64(iv),ct:b64(new Uint8Array(ct))};
+ var fb=syncIsFirebase(cfg.url),r=null;
+ for(var attempt=0;attempt<2;attempt++){
+  var req=await syncBody(mine,cfg);
+  if(fb&&SYNC.etag)req.headers['If-Match']=SYNC.etag;
+  r=await fetch(cfg.url,{method:'PUT',headers:req.headers,body:JSON.stringify(req.body),keepalive:true});
+  if(r.status!==412||!fb||attempt===1)break;
+  /* another device saved between our read and our write: pull its copy, merge it
+     hour by hour into this one (the later edit of an hour wins) and try once more.
+     The merge only adds hours here, never drops one; a second 412 ends as an error. */
+  var again=await syncFetch(cfg);
+  if(again&&again.shifts){
+   ['A','B','C'].forEach(function(k){var d=(again.shifts[k]||{}).d||{};Object.keys(d).forEach(function(h){d[h]=tfmOfRec(d[h])})});
+   var m2=mergeAll(again);res.pulled+=m2.hours;if(m2.lbl)res.lbl=true;
+   if(m2.hours||m2.lbl)syncRebuildUI();
+  }
+  mine=syncPayload();
+  syncStampMine(mine,again);
+  syncPersist();
  }
- headers['Content-Type']='application/json';
- var r=await fetch(cfg.url,{method:'PUT',headers:headers,body:JSON.stringify(body),keepalive:true});
  if(!r.ok)throw new Error('HTTP '+r.status);
  res.pushed=true;SYNC.last=Date.now();SYNC.state='ok';syncStatus();
  return res;

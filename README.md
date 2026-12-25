@@ -89,12 +89,17 @@ can never come into the new rows.
 
 ## Files (upload all of them to the root of the repository)
 
-- `index.html` - the app (including the Soap QC calculator)
-- `vendor/exceljs.min.js` - the Excel engine used by the "write into your workbook" button
+- `index.html` - the app (including the Soap QC calculator and the "write into your workbook" buttons)
 - `manifest.webmanifest` - install information
 - `sw.js` - offline cache
 - `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`, `favicon.png` - icons
 - `.nojekyll` - optional (empty file, tells GitHub Pages not to process the files)
+- `soap-only.html` - kept on purpose as a standalone copy of the calculator page; the app never loads it
+- `addin/` - the Outlook add-in pane and its manifest (not loaded by the page)
+
+`android-bridge.js` is **not** in this repository: it lives only inside the Android APK, where the
+native side provides `window.ShrBridge`. The page only asks for the file when that bridge exists, so
+the web version and GitHub Pages never load it.
 
 ## Publish on GitHub Pages
 
@@ -114,23 +119,33 @@ can never come into the new rows.
   browser data for the site erases them.
 - Updating the app: replace `index.html` on GitHub and change `CACHE = 'shift-report-v1'` in `sw.js`
   to `v2`, `v3` ... so installed copies pick up the new version (close and reopen the app once or twice).
-- Everything is plain static files - no build step and no external libraries.
+- Everything is plain static files - no build step, no external libraries and no CDN: the Excel
+  engine is the small one written inside `index.html`.
 
 ## Cloud sync (phone <-> PC)
 
-The app works offline and stores everything on the device. To use the **same data on two devices** (phone and PC):
+The app works offline and stores everything on the device. To use the **same data on two devices**
+(phone and PC):
 
-1. The Firebase Realtime Database URL is **already configured** in the app, so on every device you only need a **PIN**:
-   **Sync** in the header -> type a PIN (same on every device) -> *Save & sync*.
-2. Tap **Copy code** and move it to the second device (WhatsApp/email/cable) and paste it there with the **same PIN**.
-3. A PIN is **required**: the copy in the cloud is always encrypted (AES-GCM), never plain JSON.
-   (You can still paste a different backend - e.g. a JSONBin `URL|master-key` - in the same field.)
+1. **The sync address is a secret path, not a password.** Every app has its own long random path in
+   the shared Firebase database. There is **no PIN and no encryption**: the copy in the cloud is plain
+   JSON and the path itself is the lock - so treat the path like a password and never share it.
+2. **On the phone (APK)** the path is built into the app: nothing to type.
+3. **In a browser** open the one-time setup link once per browser/device. It registers the shift path
+   (and the paths of the other apps) and the **Sync** box fills itself. You can also paste the shift
+   address into **Sync** by hand.
+4. A wrong or empty address simply means no sync - the app keeps working offline and shows
+   "Sync paused".
 
 What happens:
-- Every change is pushed to the cloud (encrypted with the PIN) and pulled from it on open and every 45 s.
-- Data is merged **per shift** by timestamp, so both devices can work without overwriting each other.
-- The cloud only ever holds ciphertext (AES-GCM + PBKDF2), and the app refuses to overwrite data it cannot decrypt.
-- Without a sync code the app behaves exactly as before (offline only).
+- Every change is pushed to the cloud (plain JSON on the secret path) and pulled from it on open and
+  every 45 s.
+- Data is merged **per hour** by its own edit time, so both devices can work without overwriting each
+  other.
+- A save carries the ETag of the copy it read. If the other device saved in between, the app re-reads,
+  merges and saves once more instead of overwriting it.
+- If a PIN happens to be set on a device, that device writes an AES-GCM copy instead, and the app
+  still refuses to overwrite a cloud copy it cannot decrypt.
 
 ### Using Firebase Realtime Database (recommended)
 
@@ -142,7 +157,7 @@ What happens:
 ```
 4. Copy the database URL, e.g. `https://PROJECT-default-rtdb.firebaseio.com` and append a secret path:
    `https://PROJECT-default-rtdb.firebaseio.com/lab/<random-string>.json`
-5. In the app: **Sync** -> paste that URL as the *sync code*, choose a **PIN**, *Save & sync*.
-   No API key is needed: the secret path + the PIN are the protection.
+5. In the app: **Sync** -> paste that URL as the *sync code* -> *Save & sync*. No API key is
+   needed: the secret path is the protection, and there is no PIN to set.
 
 <!-- build trigger 1793524940 -->
