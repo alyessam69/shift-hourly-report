@@ -2601,7 +2601,7 @@ document.addEventListener('click',function(e){
  if(b){e.preventDefault();copyVisibleCardAndOpenOutlook()}
 });
 /* ===== build badge, safe update, Save all ===== */
-var BUILD='28';
+var BUILD='29';
 function showBuild(sw){var e=document.getElementById('bld');if(e)e.textContent='b'+BUILD+(window.ShrBridge?' APK':' web')+(sw?' \u00b7 '+sw:'')}
 function normLbl(t){return String(t||'').replace(/\s+/g,' ').trim().slice(0,40)}
 function isEditing(){var a=document.activeElement;return !!(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))}
@@ -2799,7 +2799,6 @@ function syncStatus(msg){
  var el=document.getElementById('syncSt');if(!el)return;
  if(SYNC.state==='ok')SYNC.lastErr=null;
  el.hidden=false;
- if(msg)el.textContent=msg;
  var t=new Date(SYNC.last);
  el.textContent=SYNC.state==='ok'?('Synced '+(t.getHours()<10?'0':'')+t.getHours()+':'+(t.getMinutes()<10?'0':'')+t.getMinutes())
   :(SYNC.state==='err'?('Sync error'+(msg?': '+msg:'')):(SYNC.state==='busy'?'Syncing...':'Sync off'));
@@ -2899,7 +2898,7 @@ async function syncFetch(cfg){
  if(!r.ok)throw new Error('HTTP '+r.status);
  var body=await r.json();if(!body)return null;
  var pl=body;
- if(typeof body.plain==='string'){try{pl=JSON.parse(body.plain);}catch(e){pl=null;}}
+ if(typeof body.plain==='string'){try{pl=JSON.parse(body.plain);}catch(e){var e0=new Error('this address holds unreadable data - check the sync code');e0.syncKind='foreign';throw e0}}
  else if(body.enc==='aesgcm'){
   if(!SYNC.pin){var e1=new Error('PIN needed');e1.syncKind='encrypted';throw e1}
   var key=await syncKey(body.salt);
@@ -3042,7 +3041,7 @@ function syncErrInfo(e){
 function syncErr(e){
  var d=syncErrInfo(e);
  SYNC.lastErr={kind:d.kind,text:d.text,at:Date.now(),raw:String((e&&e.message)||e||'')};
- SYNC.state='off';syncStatus();
+ SYNC.state='err';syncStatus();
 }
 var syncToastT=null;
 /* the detail behind the header word - shown when the status is tapped */
@@ -3831,9 +3830,16 @@ async function xlWrite(){
        appending a second copy - the rule the Reactor sheet already uses. */
     var plan=xlPlanRows(ws,rows);
     var writes=[];
-    plan.forEach(function(p,i){xlWriteRow(writes,p.row,p.v,tmpl,i===0,i===plan.length-1,refs)});
+    /* the borders go round each CONTIGUOUS run of our rows: when a row of this
+       shift sits apart from the others (an hour that already had its row, then
+       a new one), the box of one run stops at its own last row instead of
+       reaching across the rows in between, which can be another shift's. */
+    var runs=[];plan.forEach(function(p){var r=runs[runs.length-1];if(r&&p.row===r[r.length-1].row+1)r.push(p);else runs.push([p])});
+    runs.forEach(function(run){
+      run.forEach(function(p,j){xlWriteRow(writes,p.row,p.v,tmpl,j===0,j===run.length-1,refs)});
+      xlBoxWrites(writes,run[0].row,run[run.length-1].row,2,18,run[0].row-1<=3);   /* all borders + thick outside (never the header rows) */
+    });
     var start=plan[0].row, wrote=plan.length;
-    xlBoxWrites(writes,start,plan[plan.length-1].row,2,18,start-1<=3);   /* all borders + thick outside (never the header rows) */
     if(!raw)throw new Error('the file could not be read again');
     /* ONLY our rows go into the file - the format of the workbook stays as it is */
     var buf=await ipSurgicalWrite(raw,ws.name,writes,tmpl.ref);

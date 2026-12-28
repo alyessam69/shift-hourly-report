@@ -1,6 +1,6 @@
 /* Shift Hourly Report - service worker (offline cache).
    Bump CACHE whenever you upload new files so phones pick them up. */
-const CACHE = 'shift-report-v85';
+const CACHE = 'shift-report-v86';
 const ASSETS = [
   './',
   './index.html',
